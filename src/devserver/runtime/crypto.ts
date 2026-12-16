@@ -488,7 +488,7 @@ function signOp(
     const e = cs.keys.get(handle);
     if (!e) throw new Error('crypto.sign: invalid handle');
     const pr = new ParamReader(readBytes(ref, pp, pl));
-    const alg = pr.readI32();
+    pr.readI32(); // alg
     const hash = pr.readI32();
     const data = readBytes(ref, dp, dl);
     try {
@@ -505,7 +505,6 @@ function signOp(
         if (e.alg === ALG.ED25519 && e.keyObject) {
             return stash(cs, nodeCrypto.sign(null, data, e.keyObject));
         }
-        void alg;
         return ERR_UNSUPPORTED;
     } catch {
         return ERR_OPERATION_FAILED;

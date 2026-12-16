@@ -151,11 +151,11 @@ function scaffold(
     const toilVersion = version();
     const devDependencies: Record<string, string> = {
         ...TEST_DEPENDENCIES,
-        '@types/react': '^19.3.0',
+        '@types/react': '^19.3.4',
         '@types/react-dom': '^19.3.0',
-        oxlint: '^1.94.0',
-        'oxlint-tsgolint': '^7.0.2008',
-        prettier: '^3.10.1',
+        oxlint: '^1.98.0',
+        'oxlint-tsgolint': '^7.0.2009',
+        prettier: '^3.10.3',
         toilscript: '>=0.1.68',
         typescript: '^7.0.2',
     };

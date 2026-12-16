@@ -40,9 +40,10 @@ export const TAILWIND_PKGS: readonly string[] = ['tailwindcss', '@tailwindcss/vi
  * Pinned versions for every package these features may install. `@tailwindcss/vite` must be
  * `>= 4.3.0`: earlier 4.x releases cap their `vite` peer at `^7`, so they ERESOLVE against the
  * Vite 8 toiljs ships (the "Tailwind broken on install" error). Keep both Tailwind pins in lockstep.
+ * Keep `sass` on 1.x until Vite's optional `sass` peer (`^1.70.0`) accepts 2.x, for the same reason.
  */
 export const PKG_VERSION: Record<string, string> = {
-    sass: '^1.108.2',
+    sass: '^1.109.0',
     less: '^4.9.1',
     stylus: '^0.64.0',
     tailwindcss: '^4.3.5',
