@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.0.143] - 2026-12-16
+
+- Upgrade Vite to 8.4.4, oxc-parser to 0.163, Oxlint to 1.98 with its TypeScript checker, Babel to 8.1, jsdom to 31.3, Sharp, Nodemailer, Juice, DOMPurify, Noble Curves, the Stylistic ESLint plugin and the React Vite plugin. Refresh the root and example lockfiles.
+- Move cross-spawn to 7.1.2 and minimatch to 11.0.13 to close a critical Windows command injection advisory and a low cache-key advisory in the toolchain.
+- Update the starter templates to the current React types, Oxlint, its TypeScript checker, Prettier and Sass 1.109. Sass stays on 1.x because Vite 8.4.4 only accepts Sass 1.
+- Read and discard the signing algorithm field in the dev server's `signOp` the same way `verifyOp` does.
+
 ## [v0.0.142] - 2026-11-22
 
 - Upgrade Babel, Juice, Nodemailer, Oxlint's TypeScript checker, and the Vitest test stack. Refresh the root and example lockfiles.
