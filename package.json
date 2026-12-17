@@ -182,6 +182,7 @@
         "webdriverio": "^10.2.0"
     },
     "overrides": {
+        "css-what": "^8.1.0",
         "elliptic": "file:./stubs/elliptic",
         "readdir-glob@3.0.0": {
             "minimatch": "^11.0.9"
