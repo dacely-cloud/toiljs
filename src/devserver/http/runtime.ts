@@ -159,14 +159,17 @@ function resolveDynamicWalk(root: string, dir: string, segs: string[], i: number
     }
     const isLast = i + 1 === segs.length;
     // A real static subdirectory wins over any dynamic template at this level.
-    const child = joinRel(dir, segs[i]);
-    if (isDirInside(root, child)) {
+    // A decoded separator belongs to a parameter value and never names a directory.
+    const child = /[\\/]/.test(segs[i]) ? null : joinRel(dir, segs[i]);
+    if (child !== null && isDirInside(root, child)) {
         const r = resolveDynamicWalk(root, child, segs, i + 1);
         if (r !== null) return r;
     }
     const d = scanDirDynamic(path.join(root, dir));
     if (isLast && d.singleFile !== null) return joinRel(dir, d.singleFile);
-    if (d.singleDir !== null) {
+    // A URL may spell the bracket name literally; walking that directory twice at
+    // every level would double the work per segment.
+    if (d.singleDir !== null && d.singleDir !== segs[i]) {
         const r = resolveDynamicWalk(root, joinRel(dir, d.singleDir), segs, i + 1);
         if (r !== null) return r;
     }
@@ -177,13 +180,14 @@ function resolveDynamicWalk(root: string, dir: string, segs: string[], i: number
 
 /** Resolve a request path to a bracket-template file (`blog/[id].html`) if one matches, else null. */
 export function resolveDynamicFile(root: string, requestPath: string): string | null {
-    let decoded: string;
+    let segs: string[];
     try {
-        decoded = decodeURIComponent(requestPath);
+        // Split first, as the client router does: `%2F` is part of a value, not a new segment.
+        segs = requestPath.split('/').filter(Boolean).map(decodeURIComponent);
     } catch {
         return null;
     }
-    const segs = decoded.split('/').filter(Boolean);
+    if (segs.some((seg) => seg === '.' || seg === '..' || seg.includes('\0'))) return null;
     const rel = resolveDynamicWalk(root, '', segs, 0);
     return rel === null ? null : resolveFileInside(root, rel);
 }

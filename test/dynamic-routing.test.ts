@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { exportsTrue } from '../src/compiler/prerender';
 import { patternToBracketFile, staticSectionPattern } from '../src/compiler/routes';
@@ -136,5 +136,38 @@ describe('resolveDynamicFile (self-host bracket routing, mirrors the edge)', () 
         write(root, 'about/index.html', 'about');
         expect(resolveDynamicFile(root, '/blog/foo')).toBeNull();
         expect(resolveDynamicFile(root, '/x/y/z')).toBeNull();
+    });
+
+    it('never lets an encoded separator or dot segment re-enter a directory', () => {
+        const root = siteRoot();
+        write(root, '[id]/edit.html', 'edit-shell');
+        write(root, '[slug].html', 'slug-shell');
+        const stats = vi.spyOn(fs, 'statSync');
+        try {
+            const loop = Array.from({ length: 12 }, () => '[id]%2F..').join('%2F');
+            expect(resolveDynamicFile(root, `/${loop}/zz/qq`)).toBeNull();
+            const dots = Array.from({ length: 12 }, () => '[id]/%2E%2E').join('/');
+            expect(resolveDynamicFile(root, `/${dots}/zz/qq`)).toBeNull();
+            expect(resolveDynamicFile(root, '/a%00b')).toBeNull();
+            expect(stats.mock.calls.length).toBeLessThan(10);
+        } finally {
+            stats.mockRestore();
+        }
+        // The client router decodes a segment after splitting, so these are ordinary slugs.
+        expect(resolveDynamicFile(root, '/caf%C3%A9')).toBe(path.join(root, '[slug].html'));
+        expect(resolveDynamicFile(root, '/a%2Fb')).toBe(path.join(root, '[slug].html'));
+    });
+
+    it('visits a directory once when the URL spells the literal bracket name', () => {
+        const root = siteRoot();
+        const names = Array.from({ length: 8 }, () => '[id]').join('/');
+        write(root, `${names}/leaf.html`);
+        const reads = vi.spyOn(fs, 'statSync');
+        try {
+            expect(resolveDynamicFile(root, `/${names}/zz/qq`)).toBeNull();
+            expect(reads.mock.calls.length).toBeLessThan(20);
+        } finally {
+            reads.mockRestore();
+        }
     });
 });
