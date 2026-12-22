@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+Changes to check when upgrading:
+
+- `X-Forwarded-For` is ignored unless its sender is listed in `server.trustedProxies` or `TOILJS_TRUSTED_PROXIES`. Behind a reverse proxy or tunnel, list it, or every visitor shares one address and one rate limit.
+- `toiljs start` refuses to start when an app that uses auth has missing, malformed or published `AUTH_SESSION_SECRET`, `AUTH_OPRF_SEED` or `AUTH_KEM_SK`, and warns when `PUBLIC_BASE_URL` is missing. Run `toiljs generate auth` to create the secrets.
+- The live-update channel no longer passes messages from one visitor to all others. Set `server.channelRelay` to keep that. Server broadcasts are unchanged.
+- With required email confirmation, sign-up with an address that already has an account answers like any other sign-up, and the owner gets a notice at most once a day (`emails/auth-exists.tsx` customizes it). Unconfirmed sign-ups expire after 24 hours.
+- TypeScript 7.1.2 and ToilScript 0.1.69 are required. ToilScript 0.1.69 traps when a store operation fails instead of returning a default.
+- Sign-ins that are between two steps during the upgrade fail once and must be repeated.
+
+Security:
+
+- Resolve bracket routes in linear time; a crafted path could occupy the server.
+- Keep the content of emails out of a production server's log and memory.
+- Answer 500 instead of writing a response header that contains a line break.
+- Refuse more than 32 KiB on the built-in auth routes before reading it, and answer 503 when the request bodies held in memory reach their limit. The 8 MiB limit of other routes is unchanged.
+- Limit email-code guesses per account, as for authenticator codes, without affecting existing sessions or password reset.
+- Bound the memory of the rate limiter and the pending sign-ins stored per account.
+- Give the dev toolbar source files only, and only to this machine; refuse Vite's socket to pages of other sites.
+- Cache a response marked `auth=1` only for the credentials it was made for, and key cached bodies on SHA-256.
+- Keep exception text out of error replies, and make the database file readable by its owner only.
+- Resolve parse5 to 8.1.1 or later.
+
+Other:
+
+- Save the database only when a request changed it. Reads no longer rewrite the file. A database file that cannot be read stops the start instead of being replaced.
+- Add `credentialRevision` for long-lived credentials that must end with a password reset, factor change or account deletion, and `AuthService.sessionGeneration()`.
+- Pass request bodies between the HTTP workers and the main process as bytes instead of base64.
+
 ## [v0.0.143] - 2026-12-16
 
 - Upgrade Vite to 8.4.4, oxc-parser to 0.163, Oxlint to 1.98 with its TypeScript checker, Babel to 8.1, jsdom to 31.3, Sharp, Nodemailer, Juice, DOMPurify, Noble Curves, the Stylistic ESLint plugin and the React Vite plugin. Refresh the root and example lockfiles.
