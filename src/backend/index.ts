@@ -14,20 +14,18 @@ import {
     type Request,
     type Response,
     Server,
-    type Websocket,
 } from '@dacely/hyper-express';
 
+import { installChannel } from './channel.js';
 import { installSecurityHeaders, sendSecureStaticFile } from './security.js';
 export { installSecurityHeaders, sendSecureStaticFile, writeResponseHeader } from './security.js';
+export { installChannel, isWsOriginAllowed } from './channel.js';
+export type { ChannelServer, ChannelServerOptions } from './channel.js';
 
 const DEFAULT_MAX_BODY_LENGTH = 1024 * 1024 * 8;
 const MAX_BODY_BUFFER = 1024 * 32;
 const HTTP_IDLE_TIMEOUT = 60;
 const HTTP_RESPONSE_TIMEOUT = 120;
-
-const WS_MAX_PAYLOAD_LENGTH = 1024 * 1024;
-const WS_IDLE_TIMEOUT = 120;
-const WS_MAX_BACKPRESSURE = 1024 * 1024 * 2;
 
 const CORS_METHODS = 'GET, POST, OPTIONS, PUT, PATCH, DELETE';
 const CORS_HEADERS = 'X-Requested-With, content-type';
@@ -40,8 +38,7 @@ export interface BackendOptions {
     readonly port?: number;
     /**
      * Bind host. Default `127.0.0.1` (loopback only). Pass `0.0.0.0` (or a specific interface) to
-     * expose the server on the network; do so deliberately, since the WebSocket channel relays
-     * messages between all connected clients.
+     * expose the server on the network.
      */
     readonly host?: string;
     /**
@@ -52,6 +49,8 @@ export interface BackendOptions {
     readonly allowedOrigins?: readonly string[];
     /** WebSocket channel path. Default `/_toil`. */
     readonly wsPath?: string;
+    /** Pass messages from each channel client to all of them. Default `false`. */
+    readonly channelRelay?: boolean;
     /** Send permissive CORS headers + handle preflight. Default `true`. */
     readonly cors?: boolean;
     /** Max request body length in bytes. Default 8 MB. */
@@ -69,26 +68,6 @@ export interface RunningBackend {
     clientCount(): number;
     /** Gracefully shuts the server down. */
     close(): Promise<void>;
-}
-
-/**
- * Whether a WebSocket upgrade from `origin` may connect. A missing `Origin` (non-browser clients
- * like curl or server-to-server) is allowed; a browser `Origin` must match the host the server was
- * reached at (same-origin) or be in the explicit allowlist. This blocks cross-site WebSocket
- * hijacking, where a page the victim visits opens a socket to this server from their browser.
- */
-function isWsOriginAllowed(
-    origin: string | undefined,
-    hostHeader: string | undefined,
-    allowed: readonly string[] | undefined,
-): boolean {
-    if (!origin) return true;
-    if (allowed?.includes(origin)) return true;
-    try {
-        return new URL(origin).host === hostHeader;
-    } catch {
-        return false;
-    }
 }
 
 /** Resolves a request path to a file inside `root`, guarding against path traversal. */
@@ -123,8 +102,6 @@ export async function startBackend(options: BackendOptions): Promise<RunningBack
 
     installSecurityHeaders(app);
 
-    const clients = new Set<Websocket>();
-
     app.set_error_handler((_request: Request, response: Response, _error: Error) => {
         if (response.completed) return;
         response.atomic(() => {
@@ -151,39 +128,10 @@ export async function startBackend(options: BackendOptions): Promise<RunningBack
         });
     }
 
-    app.ws(
-        wsPath,
-        {
-            message_type: 'String',
-            max_payload_length: WS_MAX_PAYLOAD_LENGTH,
-            idle_timeout: WS_IDLE_TIMEOUT,
-            max_backpressure: WS_MAX_BACKPRESSURE,
-        },
-        (ws) => {
-            clients.add(ws);
-            ws.send(JSON.stringify({ type: 'connected', clients: clients.size }));
-            ws.on('message', (message: string) => {
-                for (const client of clients) client.send(message);
-            });
-            ws.on('drain', () => {});
-            ws.on('close', () => {
-                clients.delete(ws);
-            });
-        },
-    );
-
-    // Gate the WebSocket upgrade on the request Origin, so a cross-origin page in a victim's browser
-    // cannot hijack the channel (CSWSH). Registered AFTER `app.ws` so it overrides that route's
-    // default upgrade handler (hyper-express links it to the companion ws route). Same-origin and
-    // non-browser clients pass; others get 403.
-    app.upgrade(wsPath, (request: Request, response: Response) => {
-        if (
-            !isWsOriginAllowed(request.headers.origin, request.headers.host, options.allowedOrigins)
-        ) {
-            response.status(403).send();
-            return;
-        }
-        response.upgrade({});
+    const channel = installChannel(app, {
+        path: wsPath,
+        allowedOrigins: options.allowedOrigins,
+        relay: options.channelRelay,
     });
 
     const serveClient = (request: Request, response: Response): void => {
@@ -200,10 +148,7 @@ export async function startBackend(options: BackendOptions): Promise<RunningBack
         port,
         host,
         wsPath,
-        broadcast: (message: string): void => {
-            for (const client of clients) client.send(message);
-        },
-        clientCount: (): number => clients.size,
+        ...channel,
         close: async (): Promise<void> => {
             await app.shutdown();
         },

@@ -187,6 +187,13 @@ export interface ServerConfig {
      * (`os.availableParallelism()`). Set `1` to disable the worker pool.
      */
     readonly threads?: number | 'auto';
+    /**
+     * Let clients of the `/_toil` channel write to each other: `toiljs start` then sends
+     * every message a client sends to all clients of the same worker. The channel has no
+     * accounts, so enable it only when any visitor may write to every other visitor.
+     * Default `false`: the server can still broadcast to all clients.
+     */
+    readonly channelRelay?: boolean;
 }
 
 /** Resolved daemon budgets; enabled stays optional to inherit nodeMode. */
@@ -257,6 +264,8 @@ export interface ResolvedToilConfig {
     readonly daemon: ResolvedDaemonConfig;
     /** Self-host HTTP worker count for `toiljs start`. */
     readonly threads: number | 'auto';
+    /** Whether channel clients can write to each other. */
+    readonly channelRelay: boolean;
     /** Absolute path to the framework client runtime (`toiljs/client`). */
     readonly runtimePath: string;
     readonly vite: InlineConfig;
@@ -363,6 +372,7 @@ export async function loadConfig(
         authRoutes,
         daemon: resolveDaemonConfig(user.server?.daemon),
         threads: resolveThreads(user.server?.threads),
+        channelRelay: user.server?.channelRelay === true,
         runtimePath: resolveRuntimePath(),
         vite: client.vite ?? {},
     };

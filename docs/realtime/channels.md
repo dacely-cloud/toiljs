@@ -61,6 +61,8 @@ Toil.useChannel({
 
 The most important option is **`path`**: it points the channel at a specific `@stream` route. `{ path: '/echo' }` connects to a stream mounted with `@stream('echo')`. If you omit `path`, it connects to the default `/_toil` channel.
 
+The default `/_toil` channel carries messages from the server to every client (`broadcast` on a self-hosted server). A client's own messages go nowhere unless you set `server.channelRelay: true`, which makes `toiljs start` pass each message to every client of the same worker. The channel has no accounts, so any visitor can then write to all the others.
+
 You do not build the `ws://` or `wss://` URL yourself. The hook derives it from the current page (a page served over `https` uses `wss`, otherwise `ws`), and on the production edge the transport is upgraded to WebTransport for you. Your code stays the same.
 
 ### Lifecycle and cleanup

@@ -14,11 +14,15 @@ import {
     type Request,
     type Response,
     Server,
-    type Websocket,
 } from '@dacely/hyper-express';
 import pc from 'picocolors';
 
-import { installSecurityHeaders, sendSecureStaticFile, writeResponseHeader } from 'toiljs/backend';
+import {
+    installChannel,
+    installSecurityHeaders,
+    sendSecureStaticFile,
+    writeResponseHeader,
+} from 'toiljs/backend';
 
 import type { EmailBackendConfig } from 'toiljs/shared';
 
@@ -49,10 +53,6 @@ import {
 import { WasmServerModule } from './runtime/module.js';
 import { buildSsrRoutes, type DevSsrTemplate, pathnameOf, type SsrRoute } from './ssr.js';
 
-const WS_MAX_PAYLOAD_LENGTH = 1024 * 1024;
-const WS_IDLE_TIMEOUT = 120;
-const WS_MAX_BACKPRESSURE = 1024 * 1024 * 2;
-
 const CORS_METHODS = 'GET, POST, OPTIONS, PUT, PATCH, DELETE';
 const CORS_HEADERS = 'X-Requested-With, content-type';
 
@@ -79,6 +79,8 @@ export interface BuiltServerOptions {
     readonly allowedOrigins?: readonly string[];
     /** WebSocket channel path. Default `/_toil`. */
     readonly wsPath?: string;
+    /** Pass messages from each channel client to all clients of the same worker. Default `false`. */
+    readonly channelRelay?: boolean;
     /** Send permissive CORS headers + handle preflight. Default `true`. */
     readonly cors?: boolean;
     /** Max request body bytes. Default 8 MB. */
@@ -202,20 +204,6 @@ function sendThreadedReply(response: Response, reply: ThreadedReply): boolean {
     const body = decodeBody(reply.body);
     response.send(Buffer.from(body.buffer, body.byteOffset, body.length));
     return true;
-}
-
-function isWsOriginAllowed(
-    origin: string | undefined,
-    hostHeader: string | undefined,
-    allowed: readonly string[] | undefined,
-): boolean {
-    if (!origin) return true;
-    if (allowed?.includes(origin)) return true;
-    try {
-        return new URL(origin).host === hostHeader;
-    } catch {
-        return false;
-    }
 }
 
 function parseSlotsManifest(
@@ -388,8 +376,6 @@ async function startBuiltHttpServer(
 
     installSecurityHeaders(app);
 
-    const clients = new Set<Websocket>();
-
     installRuntimeErrorHandler(app);
 
     if (cors) {
@@ -411,37 +397,11 @@ async function startBuiltHttpServer(
         });
     }
 
-    app.ws(
-        paths.wsPath,
-        {
-            message_type: 'String',
-            max_payload_length: WS_MAX_PAYLOAD_LENGTH,
-            idle_timeout: WS_IDLE_TIMEOUT,
-            max_backpressure: WS_MAX_BACKPRESSURE,
-        },
-        (ws) => {
-            clients.add(ws);
-            runtimeOptions.onClientCount?.(clients.size);
-            ws.send(JSON.stringify({ type: 'connected', clients: clients.size }));
-            ws.on('message', (message: string) => {
-                for (const client of clients) client.send(message);
-            });
-            ws.on('drain', () => {});
-            ws.on('close', () => {
-                clients.delete(ws);
-                runtimeOptions.onClientCount?.(clients.size);
-            });
-        },
-    );
-
-    app.upgrade(paths.wsPath, (request: Request, response: Response) => {
-        if (
-            !isWsOriginAllowed(request.headers.origin, request.headers.host, options.allowedOrigins)
-        ) {
-            response.status(403).send();
-            return;
-        }
-        response.upgrade({});
+    const channel = installChannel(app, {
+        path: paths.wsPath,
+        allowedOrigins: options.allowedOrigins,
+        relay: options.channelRelay,
+        onClientCount: runtimeOptions.onClientCount,
     });
 
     app.any('/*', async (request: Request, response: Response) => {
@@ -482,10 +442,7 @@ async function startBuiltHttpServer(
         port: paths.port,
         host: paths.host,
         wsPath: paths.wsPath,
-        broadcast: (message: string): void => {
-            for (const client of clients) client.send(message);
-        },
-        clientCount: (): number => clients.size,
+        ...channel,
         close: async (): Promise<void> => {
             await app.shutdown();
         },

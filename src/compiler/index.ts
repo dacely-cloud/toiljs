@@ -1285,6 +1285,7 @@ export async function start(opts: ToilCommandOptions = {}): Promise<RunningBacke
         daemon: cfg.daemon,
         logging: cfg.logging,
         threads: opts.threads ?? cfg.threads,
+        channelRelay: cfg.channelRelay,
         port: cfg.port,
         // `cfg.host` already folds in the `--host` flag, `HOST` env, and `client.host`
         // config (CLI > env > config > 127.0.0.1); see loadConfig.

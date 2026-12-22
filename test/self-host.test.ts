@@ -1,0 +1,109 @@
+/** `toiljs start` over real sockets: what an anonymous client can and cannot make it do. */
+import fs from 'node:fs';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { startBackend } from '../src/backend/index.js';
+import {
+    type BuiltServerOptions,
+    type RunningBuiltServer,
+    startBuiltServer,
+} from '../src/devserver/production.js';
+import { __resetDbForTests } from '../src/devserver/db/index.js';
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function freePort(): Promise<number> {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((resolve) => probe.close(resolve));
+    return port;
+}
+
+function project(): string {
+    const root = fs.mkdtempSync(join(tmpdir(), 'toil-self-host-'));
+    fs.mkdirSync(join(root, 'client'));
+    fs.writeFileSync(join(root, 'client/index.html'), '<!doctype html><title>home</title>');
+    cleanups.push(() => {
+        __resetDbForTests();
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+    return root;
+}
+
+async function serve(options: Partial<BuiltServerOptions> = {}): Promise<RunningBuiltServer> {
+    const root = project();
+    const server = await startBuiltServer({
+        root,
+        staticRoot: join(root, 'client'),
+        port: await freePort(),
+        threads: 1,
+        ...options,
+    });
+    cleanups.push(() => server.close());
+    return server;
+}
+
+interface Peer {
+    readonly socket: WebSocket;
+    readonly received: string[];
+}
+
+async function connect(port: number): Promise<Peer> {
+    const socket = new WebSocket(`ws://127.0.0.1:${String(port)}/_toil`);
+    const received: string[] = [];
+    await new Promise<void>((resolve, reject) => {
+        socket.addEventListener('error', () => {
+            reject(new Error('connect failed'));
+        });
+        socket.addEventListener('message', (event) => {
+            received.push(String(event.data));
+            resolve(); // the greeting
+        });
+    });
+    cleanups.push(() => {
+        socket.close();
+    });
+    return { socket, received };
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+
+describe('live-update channel', () => {
+    it.each(['built server', 'static backend'])(
+        'does not pass messages between visitors, but still broadcasts (%s)',
+        async (kind) => {
+            let server: RunningBuiltServer;
+            if (kind === 'built server') server = await serve();
+            else {
+                server = await startBackend({ root: join(project(), 'client'), port: await freePort() });
+                cleanups.push(() => server.close());
+            }
+            const [alice, bob] = [await connect(server.port), await connect(server.port)];
+            alice.socket.send('injected');
+            await settle();
+            server.broadcast('from the server');
+            await settle();
+            expect(alice.received.slice(1)).toEqual(['from the server']);
+            expect(bob.received.slice(1)).toEqual(['from the server']);
+            expect(server.clientCount()).toBe(2);
+        },
+    );
+
+    it('passes them when the application opts in', async () => {
+        const server = await serve({ channelRelay: true });
+        const [alice, bob] = [await connect(server.port), await connect(server.port)];
+        alice.socket.send('hello');
+        await settle();
+        expect(bob.received.slice(1)).toEqual(['hello']);
+        expect(alice.received.slice(1)).toEqual(['hello']);
+    });
+});
