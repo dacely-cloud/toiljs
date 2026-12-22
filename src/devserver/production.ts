@@ -25,7 +25,7 @@ import type { EmailBackendConfig } from 'toiljs/shared';
 import type { ResolvedDaemonConfig } from './daemon/host.js';
 import { startDaemonWorker, type RunningDaemonWorker } from './daemon/runtime.js';
 import { configureDbPersistence } from './db/index.js';
-import { initEmailService } from './email/index.js';
+import { EmailVisibility, initEmailService, setEmailVisibility } from './email/index.js';
 import {
     assembleRouteSsr,
     dispatchEnvelopeRequest,
@@ -275,6 +275,7 @@ export function loadBuiltSsrTemplates(staticRoot: string): DevSsrTemplate[] {
 }
 
 function createBuiltRuntime(options: BuiltServerOptions, paths: BuiltServerPaths): BuiltRuntime {
+    setEmailVisibility(EmailVisibility.Private);
     const emailInit = initEmailService(paths.projectRoot, options.email);
     if (emailInit.service !== null) {
         process.stdout.write(pc.dim(`  email enabled: ${emailInit.note}`) + '\n');

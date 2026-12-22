@@ -25,7 +25,14 @@ import { devEnvGet, devEnvGetSecure } from '../config/env.js';
 import { ratelimitCheck } from '../config/ratelimit.js';
 import { buildAnalyticsImports } from '../analytics/index.js';
 import { buildDatabaseImports, type DbDevState, freshDbState } from '../db/index.js';
-import { EmailStatus, getEmailService, recordSentEmail } from '../email/index.js';
+import {
+    EmailStatus,
+    EmailVisibility,
+    emailVisibility,
+    getEmailService,
+    maskRecipient,
+    recordSentEmail,
+} from '../email/index.js';
 import { renderEmailConsole } from '../email/console.js';
 import { type ParsedEmail, parseEmailBlob } from '../email/wire.js';
 import { buildCryptoImports, type CryptoState, freshCryptoState } from './crypto.js';
@@ -216,11 +223,19 @@ function envLookup(
  * the edge's `email_send_import.rs`.
  */
 /** Render the dev EMAIL EMULATOR box (from the HTML) so confirm/reset/2FA flows are
- *  testable without a real inbox. Skipped under vitest (tests read the
- *  `__sentEmails` seam), where a box per email would just be noise. */
+ *  testable without a real inbox. Only `toiljs dev` turns this on. */
 function previewDevEmail(parsed: ParsedEmail, status: string): void {
-    if (process.env.VITEST) return;
+    if (emailVisibility() !== EmailVisibility.Console) return;
     process.stdout.write(renderEmailConsole(parsed, status) + '\n');
+}
+
+/** One line per send. A production log gets the purpose and a masked recipient only. */
+function logEmailSend(message: ParsedEmail | null, outcome: string): void {
+    const line =
+        emailVisibility() === EmailVisibility.Private
+            ? `  ✉ email ${sanitizeServerLog(message?.purpose ?? 'unreadable')} -> ${sanitizeServerLog(maskRecipient(message?.to ?? ''))} (${outcome})`
+            : `  ✉ dev email_send -> ${message?.to ?? '<unparsed>'} (${outcome})`;
+    process.stdout.write(line + '\n');
 }
 
 function devEmailSend(ref: MemoryRef, reqPtr: number, reqLen: number): number {
@@ -229,19 +244,18 @@ function devEmailSend(ref: MemoryRef, reqPtr: number, reqLen: number): number {
     if (svc === null) {
         const parsed = parseEmailBlob(raw);
         if (parsed !== null) recordSentEmail(parsed); // dev test seam
-        const to = parsed?.to ?? '<unparsed>';
-        process.stdout.write(`  ✉ dev email_send -> ${to} (no email config; not sent)\n`);
+        logEmailSend(parsed, 'no email config; not sent');
         // Draw the email so the flow is testable with no mailer configured.
         if (parsed !== null) previewDevEmail(parsed, 'not sent · no provider');
         return EmailStatus.Sent;
     }
     const { status, parsed } = svc.prepare(raw);
     if (parsed === null) {
-        process.stdout.write(`  ✉ dev email_send -> ${EmailStatus[status]}\n`);
         // The real send was skipped (bad recipient / deduped / budget / cap), but in
         // DEV still draw the email so its link/code stays testable. Not recorded to
         // the test seam (that tracks accepted sends only).
         const skipped = parseEmailBlob(raw);
+        logEmailSend(skipped, EmailStatus[status]);
         if (skipped !== null) previewDevEmail(skipped, EmailStatus[status]);
         return status;
     }
@@ -250,11 +264,12 @@ function devEmailSend(ref: MemoryRef, reqPtr: number, reqLen: number): number {
     void svc
         .deliver(parsed)
         .then((s) => {
-            const label = s === EmailStatus.Sent ? 'sent' : EmailStatus[s];
-            process.stdout.write(`  ✉ dev email_send -> ${parsed.to} (${label})\n`);
+            logEmailSend(parsed, s === EmailStatus.Sent ? 'sent' : EmailStatus[s]);
         })
         .catch((e: unknown) => {
-            process.stdout.write(`  ✉ dev email_send -> ${parsed.to} (error: ${String(e)})\n`);
+            // A provider error can quote the message it refused.
+            const detail = emailVisibility() === EmailVisibility.Private ? '' : `: ${String(e)}`;
+            logEmailSend(parsed, `error${detail}`);
         });
     return EmailStatus.Sent; // optimistic; sync wasm can't await the send
 }

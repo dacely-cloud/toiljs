@@ -10,10 +10,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EmailCaps } from '../src/devserver/email/caps.js';
 import { resolveEmailConfig, type ResolvedEmailConfig } from '../src/devserver/email/config.js';
 import {
+    EmailVisibility,
     NodeEmailService,
     __sentEmails,
     __clearSentEmails,
+    initEmailService,
+    maskRecipient,
     resetEmailService,
+    setEmailVisibility,
 } from '../src/devserver/email/index.js';
 import { sendResend } from '../src/devserver/email/providers.js';
 import { EmailStatus } from '../src/devserver/email/status.js';
@@ -302,5 +306,71 @@ describe('host imports: email_send_detached (the anti-enumeration fire-and-forge
         expect(captured).toBeTruthy();
         expect(captured!.purpose).toBe('reset');
         expect(captured!.text).toContain('token=deadbeef'); // the emailed token survives to the seam
+    });
+});
+
+describe('who sees an outgoing message', () => {
+    const LINK = 'https://app.example/reset#token=SECRET-TOKEN';
+    const blob = encodeBlob('jane.doe@example.com', 'Reset', 'reset', LINK, `<a href="${LINK}">x</a>`);
+
+    function send(): string {
+        const memory = new WebAssembly.Memory({ initial: 1 });
+        blob.copy(Buffer.from(memory.buffer), 64);
+        const { env } = buildHostImports({ memory }, freshDispatchState());
+        const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+        try {
+            (env.email_send as (ptr: number, len: number) => number)(64, blob.length);
+            return output.mock.calls.map((call) => String(call[0])).join('');
+        } finally {
+            output.mockRestore();
+        }
+    }
+
+    afterEach(() => {
+        setEmailVisibility(EmailVisibility.Capture);
+        resetEmailService();
+        __clearSentEmails();
+    });
+
+    it('draws the message in dev', () => {
+        setEmailVisibility(EmailVisibility.Console);
+        expect(send()).toContain('SECRET-TOKEN');
+        expect(__sentEmails).toHaveLength(1);
+    });
+
+    it('keeps codes, links and addresses out of a production log and memory', async () => {
+        setEmailVisibility(EmailVisibility.Private);
+        const unconfigured = send();
+        vi.stubEnv('TOIL_EMAIL_PROVIDER', 'resend');
+        vi.stubEnv('TOIL_EMAIL_FROM', 'app@example.com');
+        vi.stubEnv('TOIL_EMAIL_API_KEY', 'test');
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 200 }));
+        expect(initEmailService('/nonexistent', null).service).not.toBeNull();
+        send();
+        const duplicate = send();
+        const delivered = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+        try {
+            await vi.waitFor(() => {
+                expect(delivered).toHaveBeenCalled();
+            });
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+        const outcome = String(delivered.mock.calls[0][0]);
+        delivered.mockRestore();
+        expect(outcome).toContain('email reset -> j***@example.com (sent)');
+        expect(unconfigured).toContain('email reset -> j***@example.com (no email config; not sent)');
+        for (const text of [unconfigured, duplicate, outcome]) {
+            expect(text).not.toContain('SECRET-TOKEN');
+            expect(text).not.toContain('jane.doe');
+        }
+        expect(__sentEmails).toHaveLength(0);
+    });
+
+    it('masks any address', () => {
+        expect(maskRecipient('jane.doe@example.com')).toBe('j***@example.com');
+        expect(maskRecipient('nobody')).toBe('***');
+        expect(maskRecipient('')).toBe('***');
     });
 });

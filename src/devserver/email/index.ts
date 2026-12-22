@@ -74,6 +74,40 @@ export class NodeEmailService {
     }
 }
 
+// --- What the host shows of an outgoing message -------------------------------
+
+/**
+ * Who may see message content besides its recipient. A message can carry a sign-in
+ * code or a password-reset link, so a production host shows none of it.
+ */
+export const EmailVisibility = {
+    /** Kept in memory for a test that hosts the module itself. The default. */
+    Capture: 'capture',
+    /** `toiljs dev`: also drawn in the terminal, so confirm/reset/2FA work without an inbox. */
+    Console: 'console',
+    /** `toiljs start`: neither kept nor drawn; the log names the purpose and a masked recipient. */
+    Private: 'private',
+} as const;
+
+export type EmailVisibility = (typeof EmailVisibility)[keyof typeof EmailVisibility];
+
+let visibility: EmailVisibility = EmailVisibility.Capture;
+
+/** Set by the server entry points, once at startup. */
+export function setEmailVisibility(value: EmailVisibility): void {
+    visibility = value;
+}
+
+export function emailVisibility(): EmailVisibility {
+    return visibility;
+}
+
+/** `jane@example.com` -> `j***@example.com`; nothing recognizable for a malformed address. */
+export function maskRecipient(to: string): string {
+    const at = to.lastIndexOf('@');
+    return at < 1 ? '***' : `${to.charAt(0)}***${to.slice(at)}`;
+}
+
 // --- Test-only capture seam ---------------------------------------------------
 
 /**
@@ -103,6 +137,7 @@ const SENT_EMAILS_MAX = 256;
  * guest emitted (and nothing it dropped/deduped).
  */
 export function recordSentEmail(msg: ParsedEmail): void {
+    if (visibility === EmailVisibility.Private) return;
     __sentEmails.push({
         to: msg.to,
         subject: msg.subject,

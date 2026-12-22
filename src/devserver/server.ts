@@ -31,7 +31,7 @@ import type { EmailBackendConfig } from 'toiljs/shared';
 import type { ResolvedDaemonConfig } from './daemon/host.js';
 import { startDaemonWorker } from './daemon/runtime.js';
 import { configureDbPersistence } from './db/index.js';
-import { initEmailService } from './email/index.js';
+import { EmailVisibility, initEmailService, setEmailVisibility } from './email/index.js';
 import { proxyToVite, type ViteTarget, wireWebsocketProxy } from './http/proxy.js';
 import {
     assembleRouteSsr,
@@ -125,6 +125,7 @@ export async function startDevServer(options: DevServerOptions): Promise<Running
     // Wire the email service from toil.config `server.email` + `.env.secrets`
     // (TOIL_EMAIL_*). Configured -> real sends; otherwise the import stays a
     // log-only mock. A partial-but-invalid config logs why it stayed off.
+    setEmailVisibility(EmailVisibility.Console);
     const emailInit = initEmailService(root, options.email);
     if (emailInit.service !== null) {
         process.stdout.write(pc.dim(`  ✉ email enabled: ${emailInit.note}`) + '\n');

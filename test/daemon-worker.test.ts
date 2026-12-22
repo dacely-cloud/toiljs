@@ -273,7 +273,8 @@ describe('L4 in a dedicated thread alongside L1', () => {
         const { get } = await server(1);
         await waitFor(() => get('state'), '2');
         const { installDevBlobEnvironment } = await import('../build/devserver/config/env.js');
-        const { __sentEmails } = await import('../build/devserver/email/index.js');
+        const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+        cleanups.push(async () => output.mockRestore());
         const uninstall = installDevBlobEnvironment({
             vars: new Map([['WORKER_PLAIN', 'v'.repeat(1024)]]),
             secrets: new Map([['WORKER_SECRET', 's'.repeat(1536)]]),
@@ -281,7 +282,9 @@ describe('L4 in a dedicated thread alongside L1', () => {
         cleanups.push(async () => uninstall());
         await get('services', 'POST');
         await waitFor(() => get('state'), '21');
-        expect(__sentEmails.at(-1)).toMatchObject({ to: 'worker@example.com', subject: 'L4' });
+        const log = output.mock.calls.map((call) => String(call[0])).join('');
+        expect(log).toContain('-> w***@example.com (no email config; not sent)');
+        expect(log).not.toContain('worker@example.com');
     }, 10000);
 
     it('follows nodeMode when enabled is omitted, and permits an explicit override', async () => {
