@@ -4,7 +4,7 @@ export interface ThreadedRequest {
     readonly url: string;
     readonly path: string;
     readonly headers: readonly (readonly [string, string])[];
-    readonly body: string;
+    readonly body: Uint8Array;
     readonly clientIp: string;
 }
 
@@ -12,7 +12,7 @@ export interface ThreadedHttpResponse {
     readonly kind: 'response';
     readonly status: number;
     readonly headers: readonly (readonly [string, string])[];
-    readonly body: string;
+    readonly body: Uint8Array;
     readonly sendfile: string | null;
 }
 
@@ -36,14 +36,6 @@ export type PrimaryToWorkerMessage =
     | { readonly toil: 'reply'; readonly id: number; readonly reply: ThreadedReply }
     | { readonly toil: 'broadcast'; readonly message: string }
     | { readonly toil: 'shutdown' };
-
-export function encodeBody(body: Uint8Array): string {
-    return Buffer.from(body.buffer, body.byteOffset, body.length).toString('base64');
-}
-
-export function decodeBody(body: string): Uint8Array {
-    return Buffer.from(body, 'base64');
-}
 
 export function isWorkerToPrimaryMessage(value: unknown): value is WorkerToPrimaryMessage {
     if (typeof value !== 'object' || value === null) return false;

@@ -287,6 +287,8 @@ For `toiljs dev` and the Node self-host (`toiljs start`):
 | Limit | Default | What it bounds |
 | --- | --- | --- |
 | HTTP request body | 8 MiB | The body accepted by the front server, before handler dispatch. |
+| Built-in `/auth/*` body | 32 KiB | `toiljs start` only: what the built-in auth routes accept, refused before it is read. |
+| Bodies held at once | 256 MiB, shared by the HTTP workers | `toiljs start` only: a body above 64 KiB that does not fit is answered `503` with `Retry-After`. Each worker has room for at least four full-size bodies. |
 | HTTP idle timeout | 60 seconds | An idle connection. |
 | HTTP response timeout | 120 seconds | A response stalled while sending under backpressure. |
 | WASM handler execution | No elapsed-time cutoff or gas metering | Synchronous `handle`/`render` execution on its worker. |

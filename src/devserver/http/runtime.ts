@@ -7,7 +7,12 @@ import { type Request, type Response, type Server } from '@dacely/hyper-express'
 import pc from 'picocolors';
 
 import { writeResponseHeader } from 'toiljs/backend';
-import { builtContentSecurityPolicy, builtCrossOriginOpenerPolicy, DEFAULT_CSP, withSecurityHeaders } from 'toiljs/shared';
+import {
+    builtContentSecurityPolicy,
+    builtCrossOriginOpenerPolicy,
+    DEFAULT_CSP,
+    withSecurityHeaders,
+} from 'toiljs/shared';
 
 import { type EnvelopeRequest, METHOD_CODES } from './envelope.js';
 import { applyCacheRule, lookupCache, type CacheableResult } from './cache.js';
@@ -206,7 +211,8 @@ export async function toEnvelopeRequest(
 ): Promise<EnvelopeRequest> {
     const clientIp = clients.read(request);
     const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
-    const body = hasBody ? new Uint8Array(await request.buffer()) : new Uint8Array(0);
+    const received = hasBody ? await request.buffer() : new Uint8Array(0);
+    const body = new Uint8Array(received.buffer, received.byteOffset, received.length);
     return {
         method: request.method,
         path: request.url,
@@ -424,5 +430,12 @@ export function assembleRouteSsr(
               : assembleSsr(route, module.dispatchRender(envelopeReq));
     if (out === null) return null;
     // Derive trust from the immutable template, before any request data is spliced.
-    return { ...out, headers: withSecurityHeaders(out.headers, policy, builtCrossOriginOpenerPolicy(templateHtml)).map(([k, v]) => [k, v]) };
+    return {
+        ...out,
+        headers: withSecurityHeaders(
+            out.headers,
+            policy,
+            builtCrossOriginOpenerPolicy(templateHtml),
+        ).map(([k, v]) => [k, v]),
+    };
 }

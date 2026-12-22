@@ -9,12 +9,7 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-    type MiddlewareNext,
-    type Request,
-    type Response,
-    Server,
-} from '@dacely/hyper-express';
+import { type MiddlewareNext, type Request, type Response, Server } from '@dacely/hyper-express';
 import pc from 'picocolors';
 
 import {
@@ -31,6 +26,8 @@ import { startDaemonWorker, type RunningDaemonWorker } from './daemon/runtime.js
 import { enforceAuthSecrets, requireAuthSecrets } from './config/auth-secrets.js';
 import { configureDbPersistence } from './db/index.js';
 import { EmailVisibility, initEmailService, setEmailVisibility } from './email/index.js';
+import { AUTH_MAX_BODY_LENGTH, AUTH_POST_ROUTES, mountsAuthRoutes } from './http/auth-routes.js';
+import { BodyBudget, bodyBudgetPerProcess } from './http/body-budget.js';
 import { ClientAddress, trustedProxies } from './http/client-address.js';
 import {
     assembleRouteSsr,
@@ -45,8 +42,6 @@ import {
     toEnvelopeRequest,
 } from './http/runtime.js';
 import {
-    decodeBody,
-    encodeBody,
     isWorkerToPrimaryMessage,
     type ThreadedReply,
     type ThreadedRequest,
@@ -87,6 +82,9 @@ export interface BuiltServerOptions {
     readonly cors?: boolean;
     /** Max request body bytes. Default 8 MB. */
     readonly maxBodyLength?: number;
+    /** Request-body bytes one HTTP process holds at once; a body above 64 KiB that does not fit gets
+     * 503. Default: an equal share of 256 MiB, and at least four bodies of `maxBodyLength`. */
+    readonly maxBufferedBodies?: number;
     /** Reverse proxies whose `X-Forwarded-For` is believed. Default none: the client is the
      * socket peer. `TOILJS_TRUSTED_PROXIES` (comma separated) replaces the list. */
     readonly trustedProxies?: readonly string[];
@@ -178,7 +176,7 @@ function textReply(status: number, body: string): ThreadedReply {
         kind: 'response',
         status,
         headers: [['content-type', 'text/plain; charset=utf-8']],
-        body: encodeBody(new TextEncoder().encode(body)),
+        body: new TextEncoder().encode(body),
         sendfile: null,
     };
 }
@@ -193,7 +191,7 @@ function preparedReply(out: {
         kind: 'response',
         status: out.status,
         headers: out.headers,
-        body: encodeBody(out.body),
+        body: out.body,
         sendfile: out.sendfile,
     };
 }
@@ -206,8 +204,7 @@ function sendThreadedReply(response: Response, reply: ThreadedReply): boolean {
         response.sendFile(reply.sendfile);
         return true;
     }
-    const body = decodeBody(reply.body);
-    response.send(Buffer.from(body.buffer, body.byteOffset, body.length));
+    response.send(Buffer.from(reply.body.buffer, reply.body.byteOffset, reply.body.length));
     return true;
 }
 
@@ -313,12 +310,15 @@ function startBuiltDaemon(
     });
 }
 
-async function handleBuiltRuntimeRequest(runtime: BuiltRuntime, request: ThreadedRequest): Promise<ThreadedReply> {
+async function handleBuiltRuntimeRequest(
+    runtime: BuiltRuntime,
+    request: ThreadedRequest,
+): Promise<ThreadedReply> {
     const envelopeReq = {
         method: request.method,
         path: request.url,
         headers: request.headers,
-        body: decodeBody(request.body),
+        body: request.body,
         clientIp: request.clientIp,
     };
     const dispatchable = isDispatchableMethod(request.method);
@@ -409,7 +409,13 @@ async function startBuiltHttpServer(
         onClientCount: runtimeOptions.onClientCount,
     });
 
-    app.any('/*', async (request: Request, response: Response) => {
+    const { max_body_length: bodyLimit } = runtimeServerOptions(options);
+    const budget = new BodyBudget(
+        bodyLimit,
+        options.maxBufferedBodies ?? bodyBudgetPerProcess(bodyLimit, 1),
+    );
+
+    const handle = async (request: Request, response: Response): Promise<void> => {
         response.removeHeader('uWebSockets');
 
         if (request.method === 'GET' || request.method === 'HEAD') {
@@ -420,7 +426,17 @@ async function startBuiltHttpServer(
             }
         }
 
-        if (await dynamicHandler(request, response)) return;
+        const release = budget.reserve(request, response);
+        if (release === null) {
+            response.setHeader('retry-after', '1');
+            response.status(503).send('too many uploads at once\n');
+            return;
+        }
+        try {
+            if (await dynamicHandler(request, response)) return;
+        } finally {
+            release();
+        }
 
         if (request.method === 'GET' || request.method === 'HEAD') {
             // Serve the route's OWN prerendered HTML if the build baked one
@@ -439,7 +455,12 @@ async function startBuiltHttpServer(
         }
 
         response.status(404).send('not found\n');
-    });
+    };
+    if (mountsAuthRoutes(options.wasmFile)) {
+        const max_body_length = Math.min(AUTH_MAX_BODY_LENGTH, bodyLimit);
+        for (const route of AUTH_POST_ROUTES) app.post(route, { max_body_length }, handle);
+    }
+    app.any('/*', handle);
 
     await app.listen(paths.port, paths.host);
 
@@ -466,7 +487,7 @@ async function toThreadedRequest(
         url: request.url,
         path: request.path,
         headers: envelopeReq.headers,
-        body: encodeBody(envelopeReq.body),
+        body: envelopeReq.body,
         clientIp: envelopeReq.clientIp ?? '',
     };
 }
@@ -478,7 +499,10 @@ async function startBuiltServerSingle(options: BuiltServerOptions): Promise<Runn
     const daemon = startBuiltDaemon(options, paths);
     try {
         const server = await startBuiltHttpServer(options, paths, async (request, response) => {
-            const reply = await handleBuiltRuntimeRequest(runtime, await toThreadedRequest(request, 0, clients));
+            const reply = await handleBuiltRuntimeRequest(
+                runtime,
+                await toThreadedRequest(request, 0, clients),
+            );
             return sendThreadedReply(response, reply);
         });
         return {
@@ -595,6 +619,8 @@ async function startThreadedBuiltServer(
             const worker = fork(workerScript, [], {
                 stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
                 env: process.env,
+                // Structured clone carries bodies as bytes; JSON would need base64 text.
+                serialization: 'advanced',
             });
             workers.set(workerId, worker);
             clientCounts.set(workerId, 0);
@@ -640,7 +666,16 @@ async function startThreadedBuiltServer(
             sendToWorker(worker, {
                 toil: 'start',
                 workerId,
-                options: { ...options, threads: 1 },
+                options: {
+                    ...options,
+                    threads: 1,
+                    maxBufferedBodies:
+                        options.maxBufferedBodies ??
+                        bodyBudgetPerProcess(
+                            runtimeServerOptions(options).max_body_length,
+                            threads,
+                        ),
+                },
             });
         });
 
