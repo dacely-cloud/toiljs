@@ -84,6 +84,14 @@ export function requireAuthSecrets(wasmFiles: readonly (string | undefined)[]): 
                 `  ⚠ ${key} is shorter than ${String(MIN_SECRET_LENGTH)} characters and can be guessed\n`,
             );
     }
+    if (
+        guest.includes('AUTH_REQUIRE_EMAIL_CONFIRMATION', 0, 'utf16le') &&
+        (devEnvGet('PUBLIC_BASE_URL') ?? '') === ''
+    )
+        process.stderr.write(
+            '  ⚠ PUBLIC_BASE_URL is not set: links in account emails use the Host header each ' +
+                'request sends. Set it in .env to the address of your site.\n',
+        );
     if (problems.length > 0)
         throw new Error(
             `Refusing to start: ${problems.join('; ')}. With these, anyone could sign in as any user. ` +

@@ -15,7 +15,13 @@ import {
 } from 'toiljs/shared';
 
 import { type EnvelopeRequest, METHOD_CODES } from './envelope.js';
-import { applyCacheRule, lookupCache, type CacheableResult } from './cache.js';
+import {
+    applyCacheRule,
+    lookupCache,
+    requestCredentials,
+    type CacheableResult,
+    type CacheRequest,
+} from './cache.js';
 import { type WasmDispatchResult, WasmServerModule } from '../runtime/module.js';
 import { assembleSsr, type SsrResult, type SsrRoute } from '../ssr.js';
 
@@ -65,9 +71,10 @@ export function runtimeServerOptions(options: RuntimeServerOptions): {
 
 export function installRuntimeErrorHandler(app: Server): void {
     app.set_error_handler((_request: Request, response: Response, error: Error) => {
+        process.stderr.write(pc.red(`  x request failed: ${String(error)}`) + '\n');
         if (response.completed) return;
         response.atomic(() => {
-            response.status(500).send(`internal error: ${error.message}\n`);
+            response.status(500).send('internal error\n');
         });
     });
 }
@@ -337,28 +344,22 @@ export async function dispatchEnvelopeRequest(options: {
     readonly method: string;
     readonly url: string;
     readonly cacheHost: string;
-    readonly hasAuth: boolean;
 }): Promise<EnvelopeDispatchOutcome> {
-    const cached = lookupCache(
-        options.cacheHost,
-        options.method,
-        options.url,
-        options.envelopeReq.body,
-    );
+    const cacheRequest: CacheRequest = {
+        host: options.cacheHost,
+        method: options.method,
+        path: options.url,
+        body: options.envelopeReq.body,
+        credentials: requestCredentials(options.envelopeReq.headers),
+    };
+    const cached = lookupCache(cacheRequest);
     if (cached !== null) return { result: cached, handled: true };
 
     const result = await options.module.dispatchWithNetwork(options.envelopeReq);
     if (result.unhandled) return { result: null, handled: false };
 
     return {
-        result: applyCacheRule(
-            options.cacheHost,
-            options.method,
-            options.url,
-            options.envelopeReq.body,
-            options.hasAuth,
-            result,
-        ),
+        result: applyCacheRule(cacheRequest, result),
         handled: true,
     };
 }
@@ -374,9 +375,6 @@ export async function dispatchWasmRequest(options: {
     readonly clients: ClientAddress;
 }): Promise<WasmDispatchOutcome> {
     const envelopeReq = await toEnvelopeRequest(options.request, options.clients);
-    const hasAuth =
-        options.request.headers.cookie !== undefined ||
-        options.request.headers.authorization !== undefined;
 
     try {
         const dispatch = await dispatchEnvelopeRequest({
@@ -385,7 +383,6 @@ export async function dispatchWasmRequest(options: {
             method: options.request.method,
             url: options.request.url,
             cacheHost: options.cacheHost,
-            hasAuth,
         });
         if (dispatch.result !== null) {
             sendWasmResponse(options.response, options.root, dispatch.result, options.serverHeader);

@@ -323,9 +323,6 @@ async function handleBuiltRuntimeRequest(
     };
     const dispatchable = isDispatchableMethod(request.method);
     if (dispatchable && runtime.module !== null && runtime.module.available) {
-        const hasAuth =
-            headerValue(request.headers, 'cookie') !== undefined ||
-            headerValue(request.headers, 'authorization') !== undefined;
         try {
             const dispatch = await dispatchEnvelopeRequest({
                 module: runtime.module,
@@ -333,7 +330,6 @@ async function handleBuiltRuntimeRequest(
                 method: request.method,
                 url: request.url,
                 cacheHost: headerValue(request.headers, 'host') ?? 'self-host',
-                hasAuth,
             });
             if (dispatch.result !== null) {
                 return preparedReply(
@@ -601,13 +597,14 @@ async function startThreadedBuiltServer(
                             reply,
                         }),
                     )
-                    .catch((e: unknown) =>
+                    .catch((e: unknown) => {
+                        process.stderr.write(pc.red(`  x request failed: ${String(e)}`) + '\n');
                         sendToWorker(worker, {
                             toil: 'reply',
                             id: message.request.id,
-                            reply: textReply(500, `internal error: ${String(e)}\n`),
-                        }),
-                    );
+                            reply: textReply(500, 'internal error\n'),
+                        });
+                    });
                 return;
             case 'ready':
                 return;

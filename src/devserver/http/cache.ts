@@ -9,12 +9,15 @@
  * Per-process, keyed by `(host, method, path, body)` so a POST is cached
  * only on opt-in with its body in the key. Same safety rails as the edge:
  * an authenticated request (carrying `Cookie` / `Authorization`) is not
- * edge-cached unless the directive sets `auth=1`; only 2xx responses are
+ * cached unless the directive sets `auth=1`, and then only for the same
+ * credentials; only 2xx responses are
  * cached; a `Set-Cookie` response is never cached; the edge TTL is clamped
  * to {@link MAX_EDGE_MINUTES}; the control header is always stripped before
  * the response reaches the browser, and a `Cache-Control` is emitted for
  * the browser when requested.
  */
+
+import { createHash } from 'node:crypto';
 
 const CONTROL_HEADER = 'toil-cache-control';
 const MAX_EDGE_MINUTES = 24 * 60;
@@ -56,18 +59,37 @@ function isCacheableMethod(method: string): boolean {
     }
 }
 
-/** 32-bit FNV-1a of the body; ample for keying dev-mode traffic. */
-function hashBody(body: Uint8Array): string {
-    let h = 0x811c9dc5;
-    for (let i = 0; i < body.length; i++) {
-        h ^= body[i];
-        h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return `${body.length.toString(36)}:${h.toString(16)}`;
+/** What a cached response belongs to. */
+export interface CacheRequest {
+    readonly host: string;
+    readonly method: string;
+    readonly path: string;
+    readonly body: Uint8Array;
+    /** From {@link requestCredentials}. */
+    readonly credentials: string | null;
 }
 
-function keyOf(host: string, method: string, path: string, body: Uint8Array): string {
-    return `${host}\0${method.toUpperCase()}\0${path}\0${hashBody(body)}`;
+/** The `Cookie` and `Authorization` a request carries, or `null` when it has neither. */
+export function requestCredentials(headers: readonly (readonly [string, string])[]): string | null {
+    const sent = headers.filter(([name]) => /^(?:cookie|authorization)$/i.test(name));
+    return sent.length === 0 ? null : JSON.stringify(sent);
+}
+
+function keyOf(request: CacheRequest, credentials: string | null): string {
+    return createHash('sha256')
+        .update(
+            JSON.stringify([request.host, request.method.toUpperCase(), request.path, credentials]),
+        )
+        .update(request.body)
+        .digest('base64');
+}
+
+function fresh(key: string): CacheableResult | null {
+    const entry = store.get(key);
+    if (entry === undefined) return null;
+    if (entry.expiry > Date.now()) return entry.result;
+    store.delete(key);
+    return null;
 }
 
 /** Parse a `Toil-Cache-Control` value, or `null` if it carries no recognized directive. */
@@ -107,22 +129,15 @@ function parseDirective(value: string): Directive | null {
     return any ? { edgeMinutes, browserSeconds, privateScope, allowAuth } : null;
 }
 
-/** A fresh cached response for `(host, method, path, body)`, or `null`. */
-export function lookupCache(
-    host: string,
-    method: string,
-    path: string,
-    body: Uint8Array,
-): CacheableResult | null {
-    if (!isCacheableMethod(method)) return null;
-    const key = keyOf(host, method, path, body);
-    const entry = store.get(key);
-    if (entry === undefined) return null;
-    if (entry.expiry <= Date.now()) {
-        store.delete(key);
-        return null;
-    }
-    return entry.result;
+/**
+ * A fresh cached response, or `null`. A signed-in request may get the anonymous copy, or one
+ * cached with `auth=1` for exactly its own credentials.
+ */
+export function lookupCache(request: CacheRequest): CacheableResult | null {
+    if (store.size === 0 || !isCacheableMethod(request.method)) return null;
+    const own = fresh(keyOf(request, request.credentials));
+    if (own !== null || request.credentials === null) return own;
+    return fresh(keyOf(request, null));
 }
 
 /**
@@ -131,14 +146,8 @@ export function lookupCache(
  * edge-cache the result when eligible. Returns the result to actually send
  * (always without the control header).
  */
-export function applyCacheRule(
-    host: string,
-    method: string,
-    path: string,
-    body: Uint8Array,
-    hasAuth: boolean,
-    result: CacheableResult,
-): CacheableResult {
+export function applyCacheRule(request: CacheRequest, result: CacheableResult): CacheableResult {
+    const hasAuth = request.credentials !== null;
     // Strip every control header; keep the first directive value.
     let directiveValue: string | null = null;
     const kept: (readonly [string, string])[] = [];
@@ -194,7 +203,7 @@ export function applyCacheRule(
             for (const [k, e] of store) if (e.expiry <= now) store.delete(k);
             if (store.size >= MAX_ENTRIES) store.clear();
         }
-        store.set(keyOf(host, method, path, body), {
+        store.set(keyOf(request, request.credentials), {
             expiry: Date.now() + minutes * 60_000,
             // Clone the body so the cached copy is independent of the buffer.
             result: {

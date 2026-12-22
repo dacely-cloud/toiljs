@@ -552,7 +552,8 @@ export class DevDatabase {
             // leaves the previous good snapshot intact instead of a truncated file
             // that would fail to parse and drop the whole dev database on next load.
             const tmp = `${this.persistPath}.${process.pid}.tmp`;
-            fs.writeFileSync(tmp, JSON.stringify(snap));
+            // Accounts and sessions are in here: readable by the server's own user only.
+            fs.writeFileSync(tmp, JSON.stringify(snap), { mode: 0o600 });
             fs.renameSync(tmp, this.persistPath);
             this.savedChanges = revision;
             this.persistFailing = false;

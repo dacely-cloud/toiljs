@@ -186,3 +186,11 @@ describe('self-host database persistence', () => {
         expect(fs.readFileSync(file, 'utf8')).toBe('{"store":{"App/do');
     });
 });
+
+it.skipIf(process.platform === 'win32')('keeps the database file readable by its owner only', () => {
+    fs.mkdirSync(join(dir, '.toil'), { recursive: true });
+    fs.writeFileSync(file, '{}', { mode: 0o644 });
+    configureDbPersistence(file);
+    expect(run('App/likes', 'counter_add', KEY, 2, 1n)[1]).toBe(true);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+});

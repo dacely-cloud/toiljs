@@ -108,3 +108,52 @@ it('preserves the browser Host, popup policy, cookies, redirects and binary bodi
         fs.rmSync(root, { recursive: true, force: true });
     }
 }, 30000);
+
+it.each([false, true])(
+    'refuses the HMR socket to a page of another site (streams: %s)',
+    async (streams) => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'toil-hmr-test-'));
+        const reservation = net.createServer();
+        await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve));
+        const port = (reservation.address() as net.AddressInfo).port;
+        await new Promise<void>((resolve) => reservation.close(() => resolve()));
+        const front = await startDevServer({
+            root,
+            port,
+            wasmFile: path.join(root, 'absent.wasm'),
+            vite: { host: '127.0.0.1', port: 9 },
+            ...(streams ? { streamWasmFile: path.join(root, 'absent-stream.wasm') } : {}),
+        });
+        const upgrade = (origin: string): Promise<number | undefined> =>
+            new Promise((resolve, reject) => {
+                const outgoing = request({
+                    hostname: '127.0.0.1',
+                    port,
+                    headers: {
+                        origin,
+                        connection: 'Upgrade',
+                        upgrade: 'websocket',
+                        'sec-websocket-version': '13',
+                        'sec-websocket-key': Buffer.alloc(16).toString('base64'),
+                    },
+                });
+                outgoing.on('upgrade', (incoming, socket) => {
+                    socket.destroy();
+                    resolve(incoming.statusCode);
+                });
+                outgoing.on('response', (incoming) => {
+                    incoming.resume();
+                    resolve(incoming.statusCode);
+                });
+                outgoing.on('error', reject);
+                outgoing.end();
+            });
+        try {
+            expect(await upgrade(`http://127.0.0.1:${String(port)}`)).toBe(101);
+            expect(await upgrade('https://attacker.example')).toBe(403);
+        } finally {
+            await front.close();
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    },
+);

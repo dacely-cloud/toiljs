@@ -8,7 +8,7 @@
 
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { type Request, type Response, type Server, type Websocket } from '@dacely/hyper-express';
-import { writeResponseHeader } from 'toiljs/backend';
+import { isWsOriginAllowed, writeResponseHeader } from 'toiljs/backend';
 import { builtContentSecurityPolicy } from 'toiljs/shared';
 
 /** Where the internal Vite dev server listens (always loopback). */
@@ -136,6 +136,16 @@ function toUpstreamMessage(data: Buffer, binary: boolean): string | Uint8Array<A
 }
 
 /**
+ * Refuse a Vite socket opened by another site's page: it carries the app's source changes.
+ * Checked here because the pipe does not pass `Origin` on, so Vite cannot check it.
+ */
+export function refusesHmr(request: Request, response: Response): boolean {
+    if (isWsOriginAllowed(request.headers.origin, request.headers.host)) return false;
+    response.status(403).send();
+    return true;
+}
+
+/**
  * Wires a catch-all websocket route that pipes every upgrade (Vite's HMR
  * socket connects to the page origin at `/`, subprotocol `vite-hmr`) to the
  * internal Vite server. Messages are queued until the upstream socket opens,
@@ -143,6 +153,7 @@ function toUpstreamMessage(data: Buffer, binary: boolean): string | Uint8Array<A
  */
 export function wireWebsocketProxy(app: Server, target: ViteTarget): void {
     app.upgrade('/*', (request: Request, response: Response) => {
+        if (refusesHmr(request, response)) return;
         response.upgrade({
             url: request.url,
             protocol: request.headers['sec-websocket-protocol'] ?? '',

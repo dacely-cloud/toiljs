@@ -9,7 +9,7 @@
 
 import { type Request, type Response, type Server, type Websocket } from '@dacely/hyper-express';
 
-import { pipeToVite, type ViteTarget } from '../http/proxy.js';
+import { pipeToVite, refusesHmr, type ViteTarget } from '../http/proxy.js';
 import { type StreamRouter, type StreamUpgradeContext, type StreamWs } from './router.js';
 
 /** Whether this dev process serves streams (doc 08 4.1): `regional` / `continental` / `all`. An
@@ -30,6 +30,7 @@ export function wireStreams(app: Server, vite: ViteTarget, router: StreamRouter)
                 authority: request.headers['host'] ?? '',
             });
         } else {
+            if (refusesHmr(request, response)) return;
             // Anything else (Vite HMR): the existing proxy context, unchanged.
             response.upgrade({
                 kind: 'vite',

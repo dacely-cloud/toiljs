@@ -55,6 +55,18 @@ afterEach(() => {
 });
 
 describe('production auth secrets', () => {
+    it('says when account emails would link to whatever Host a request sends', () => {
+        const printed = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        secrets(GOOD);
+        fs.writeFileSync(wasm, guest('AUTH_REQUIRE_EMAIL_CONFIRMATION'));
+        expect(refusal()).toBe('started');
+        expect(printed).toHaveBeenCalledWith(expect.stringContaining('PUBLIC_BASE_URL'));
+        printed.mockClear();
+        secrets({ PUBLIC_BASE_URL: 'https://app.example' }, '.env');
+        expect(refusal()).toBe('started');
+        expect(printed).not.toHaveBeenCalled();
+    });
+
     it('starts with its own secrets', () => {
         secrets(GOOD);
         expect(refusal()).toBe('started');
@@ -70,7 +82,11 @@ describe('production auth secrets', () => {
     });
 
     it('refuses published and malformed values without printing them', () => {
-        secrets({ ...GOOD, AUTH_SESSION_SECRET: PUBLISHED_SESSION, AUTH_KEM_SK: PUBLISHED_KEM.toUpperCase() });
+        secrets({
+            ...GOOD,
+            AUTH_SESSION_SECRET: PUBLISHED_SESSION,
+            AUTH_KEM_SK: PUBLISHED_KEM.toUpperCase(),
+        });
         const published = refusal();
         expect(published).toContain('AUTH_SESSION_SECRET is a published value');
         expect(published).toContain('AUTH_KEM_SK is a published value');
