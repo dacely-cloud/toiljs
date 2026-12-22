@@ -140,13 +140,13 @@ describe('compiled auth route policy', () => {
                 [],
             );
             expect(jar).toEqual(cookies);
-            expect(store).toEqual(before);
+            expect(new Map(store)).toEqual(before);
         }
         expect(
             dispatch('/auth/2fa/setup/verify', new DataWriter().writeString('123456').toBytes())
                 .status,
         ).toBe(404);
-        expect(store).toEqual(before);
+        expect(new Map(store)).toEqual(before);
         expect([...dispatch('/auth/2fa/status', new Uint8Array(), 'GET').body]).toEqual([0]);
     });
 
@@ -251,7 +251,7 @@ describe('compiled auth route policy', () => {
         const before = new Map(store);
         const cookies = new Map(jar);
         expect(dispatch('/auth/delete').status).toBe(404);
-        expect(store).toEqual(before);
+        expect(new Map(store)).toEqual(before);
         expect(jar).toEqual(cookies);
         expect(dispatch('/auth/me', new Uint8Array(), 'GET').status).toBe(200);
         useVariant('defaults');
@@ -270,7 +270,7 @@ describe('compiled auth route policy', () => {
             new DataWriter().writeString(totp(enrollment.secret)).toBytes(),
         );
         expect(response.status).toBe(404);
-        expect(store).toEqual(before);
+        expect(new Map(store)).toEqual(before);
         expect(jar).toEqual(cookies);
         expect(await Auth.twoFactorStatus()).toBe(0);
     });

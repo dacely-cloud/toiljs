@@ -1,6 +1,7 @@
 import { scanDocuments } from './document-scan.js';
 import { buildAtomicImports } from './atomic.js';
 import { deriveContinuationKey } from './derives.js';
+import { ChangeCounter, TrackedMap } from './tracked.js';
 import { captureDbKey } from './changes.js';
 /**
  * DEV emulation of the ToilDB record-family data API (`env::data.*`).
@@ -13,8 +14,8 @@ import { captureDbKey } from './changes.js';
  * `<= -1000` a typed error (`-(1000+TDLnnn)`); variable-length results use the
  * two-step `take_result` pull.
  *
- * This is a DEV store: single-process, single-tenant, lost on restart - never a
- * production path. All seven families (record/view/unique/events/membership/
+ * This is a single-process, single-tenant store for `toiljs dev` and `toiljs start`,
+ * saved to `.toil/devdata.json` after each dispatch that changed it. All seven families (record/view/unique/events/membership/
  * counter/capacity) live on the {@link DevDatabase} class; one process shares a
  * single instance ({@link devDb}), since the dev store is one per process.
  */
@@ -349,44 +350,46 @@ export class DevDatabase {
     atomicImports(ref: MemoryRef, db: DbDevState) {
         return buildAtomicImports(ref, db, { store: this.store, versions: this.versions });
     }
+    /** Changes to the persisted state below; {@link persist} writes only when it moved. */
+    private readonly changes = new ChangeCounter();
     /** Process-lifetime store: `"collection\0keyLatin1"` -> value. Shared across dispatches. */
-    private readonly store = new Map<string, Buffer>();
+    private readonly store = new TrackedMap<string, Buffer>(this.changes);
     /** Record-family idempotency claims/outcomes: collection+key+op+idem -> row. */
-    private readonly recordIdem = new Map<string, RecordIdemRow>();
+    private readonly recordIdem = new TrackedMap<string, RecordIdemRow>(this.changes);
     /** Unique-claim request idempotency bytes: `"collection\0key"` -> hex idem. */
-    private readonly uniqueIdem = new Map<string, string>();
+    private readonly uniqueIdem = new TrackedMap<string, string>(this.changes);
     /** View family: `"collection\0key"` -> the latest published view blob. */
-    private readonly views = new Map<string, Buffer>();
+    private readonly views = new TrackedMap<string, Buffer>(this.changes);
     /** Membership family: `"collection\0setKey"` -> (memberLatin1 -> member bytes). */
-    private readonly members = new Map<string, Map<string, Buffer>>();
+    private readonly members = new TrackedMap<string, Map<string, Buffer>>(this.changes);
     /** Counter family: `"collection\0key"` -> saturating i64 sum of deltas. */
-    private readonly counters = new Map<string, bigint>();
+    private readonly counters = new TrackedMap<string, bigint>(this.changes);
     /** Counter idempotency: collection+key+idem -> original delta. */
-    private readonly counterIdem = new Map<string, bigint>();
+    private readonly counterIdem = new TrackedMap<string, bigint>(this.changes);
     /** Events family: `"collection\0key"` -> append-ordered event blobs (oldest first). */
-    private readonly events = new Map<string, Buffer[]>();
+    private readonly events = new TrackedMap<string, Buffer[]>(this.changes);
     /** Durable resumable `events.since` cursors, keyed `"<deriveId>\0<storeKey>"` -> count of events folded.
      *  A derive run stages its advances in `db.pendingCheckpoints` and only commits them here after its
      *  `derive_run` returns (publish-then-persist, mirroring the edge), so a trapped fold never advances the
      *  cursor past unpublished events. Persisted in the snapshot so a restart resumes the fold. */
-    private readonly deriveCheckpoints = new Map<string, number>();
-    private readonly deriveContinuations = new Map<string, bigint>();
+    private readonly deriveCheckpoints = new TrackedMap<string, number>(this.changes);
+    private readonly deriveContinuations = new TrackedMap<string, bigint>(this.changes);
     private deriveContinuationSequence = 0n;
     /** append_once dedup: `"collection\0key"` -> set of eventIds already appended. */
-    private readonly eventDedup = new Map<string, Set<string>>();
-    private readonly eventPositions = new Map<string, Map<string, number>>();
+    private readonly eventDedup = new TrackedMap<string, Set<string>>(this.changes);
+    private readonly eventPositions = new TrackedMap<string, Map<string, number>>(this.changes);
     /** Capacity family: `"collection\0key"` -> an escrow ledger (ceiling + reservations). */
-    private readonly capacity = new Map<string, CapLedger>();
+    private readonly capacity = new TrackedMap<string, CapLedger>(this.changes);
     /** `"collection\0key"` -> the schema_version the record/view/unique-owner was last
      *  written under (single-value families; the edge stores it per StoredValue). */
-    private readonly versions = new Map<string, number>();
+    private readonly versions = new TrackedMap<string, number>(this.changes);
     /** Per-event schema_version, parallel to `events[sk]` (append order). */
-    private readonly eventVersions = new Map<string, number[]>();
-    private readonly eventHlcs = new Map<string, bigint[]>();
-    private readonly erasedEvents = new Map<string, Set<string>>();
+    private readonly eventVersions = new TrackedMap<string, number[]>(this.changes);
+    private readonly eventHlcs = new TrackedMap<string, bigint[]>(this.changes);
+    private readonly erasedEvents = new TrackedMap<string, Set<string>>(this.changes);
     private eventClock = 0n;
     /** Per-member schema_version: `sk` -> (memberLatin1 -> version), parallel to `members`. */
-    private readonly memberVersions = new Map<string, Map<string, number>>();
+    private readonly memberVersions = new TrackedMap<string, Map<string, number>>(this.changes);
     /** The decoded catalog from the loaded wasm, including family + current schema_version. */
     private catalog: DbCatalogState = { kind: 'no-section' };
 
@@ -394,6 +397,9 @@ export class DevDatabase {
     // developer can write rows, evolve a @data type, restart, and watch the @migrate
     // run. Delete the file to reset the dev database. JSON with base64 buffers.
     private persistPath: string | null = null;
+    /** {@link changes} at the last successful save or load. */
+    private savedChanges = 0;
+    private persistFailing = false;
 
     /** (Re)load the catalog capability metadata from a server wasm. The module
      *  loader calls this on every (re)compile so writes stamp the live version. */
@@ -445,7 +451,7 @@ export class DevDatabase {
         const ik = idemKey(coll, key, op, idem);
         const row = this.recordIdem.get(ik);
         if (row === undefined || row.requestHash !== requestHash) return;
-        if (row.outcome === null) row.outcome = outcome;
+        if (row.outcome === null) this.recordIdem.set(ik, { requestHash, outcome });
     }
 
     private replayRecordOutcome(db: DbDevState, outcome: RecordOutcome): number {
@@ -474,9 +480,13 @@ export class DevDatabase {
     }
 
     /** Write the current store to disk (no-op if persistence is not configured). The
-     *  module loader calls this after each dispatch so a crash never loses a write. */
+     *  module loader calls this after each dispatch so a crash never loses a write; a
+     *  dispatch that changed nothing returns at once. A failed save stays pending and is
+     *  retried by the next call. */
     persist(): void {
         if (this.persistPath === null) return;
+        const revision = this.changes.value;
+        if (revision === this.savedChanges) return;
         const snap: Required<DbSnapshot> = {
             store: {},
             recordIdem: {},
@@ -544,20 +554,34 @@ export class DevDatabase {
             const tmp = `${this.persistPath}.${process.pid}.tmp`;
             fs.writeFileSync(tmp, JSON.stringify(snap));
             fs.renameSync(tmp, this.persistPath);
-        } catch {
-            // dev-only best effort; a write failure must never crash a request.
+            this.savedChanges = revision;
+            this.persistFailing = false;
+        } catch (error) {
+            // A write failure must never crash a request, but it must not stay hidden either.
+            if (this.persistFailing) return;
+            this.persistFailing = true;
+            const reason = error instanceof Error ? error.message : String(error);
+            process.stderr.write(
+                `  ⚠ could not save ${this.persistPath}: ${reason}. Changes stay in memory and are retried on the next request.\n`,
+            );
         }
     }
 
     private load(): void {
         if (this.persistPath === null) return;
+        if (!fs.existsSync(this.persistPath)) return; // no snapshot yet - start empty
         let snap: DbSnapshot;
         try {
             snap = JSON.parse(fs.readFileSync(this.persistPath, 'utf8')) as DbSnapshot;
-        } catch {
-            return; // no snapshot yet (or unreadable) - start empty
+        } catch (error) {
+            // Starting empty here would let the next save replace data that may be recoverable.
+            throw new Error(
+                `The database file ${this.persistPath} cannot be read. Restore it from a copy, or delete it to start empty.`,
+                { cause: error },
+            );
         }
         this.clear();
+        let scrubbed = false;
         for (const [k, e] of Object.entries(snap.store ?? {})) {
             this.store.set(k, Buffer.from(e.v, 'base64'));
             this.versions.set(k, e.sv);
@@ -608,8 +632,13 @@ export class DevDatabase {
             const log = this.events.get(k) ?? [];
             const hlcs = this.eventHlcs.get(k) ?? [];
             for (let i = 0; i < log.length; i++) {
-                if (erased.has(String(i + 1) + ':' + String(hlcs[i] ?? BigInt(i + 1))))
+                if (
+                    log[i].length > 0 &&
+                    erased.has(String(i + 1) + ':' + String(hlcs[i] ?? BigInt(i + 1)))
+                ) {
                     log[i] = Buffer.alloc(0);
+                    scrubbed = true;
+                }
             }
         }
         for (const [k, positions] of Object.entries(snap.eventPositions ?? {}))
@@ -648,6 +677,8 @@ export class DevDatabase {
                 reservations: res,
             });
         }
+        // Erased bytes still present in the file must be overwritten by the next save.
+        if (!scrubbed) this.savedChanges = this.changes.value;
     }
 
     private clear(): void {
@@ -673,13 +704,9 @@ export class DevDatabase {
         this.capacity.clear();
     }
 
+    /** The ledger for `sk`, or an unstored empty one. A writer stores it with `capacity.set`. */
     private capLedger(sk: string): CapLedger {
-        let l = this.capacity.get(sk);
-        if (l === undefined) {
-            l = { total: 0n, reservations: new Map(), nextId: 1n };
-            this.capacity.set(sk, l);
-        }
-        return l;
+        return this.capacity.get(sk) ?? { total: 0n, reservations: new Map(), nextId: 1n };
     }
 
     /** Drop UN-confirmed reservations whose TTL elapsed (a confirmed sale never expires). */
@@ -1159,12 +1186,10 @@ export class DevDatabase {
         const sk = storeKey(coll.name, readKey(ref, setPtr, setLen));
         const member = readCopy(ref, memberPtr, memberLen);
         let set = this.members.get(sk);
-        if (set === undefined) {
-            set = new Map();
-            this.members.set(sk, set);
-        }
+        if (set === undefined) set = new Map();
         const ml = member.toString('latin1');
         set.set(ml, member);
+        this.members.set(sk, set);
         let mv = this.memberVersions.get(sk);
         if (mv === undefined) {
             mv = new Map();
@@ -1188,7 +1213,8 @@ export class DevDatabase {
         if (typeof coll === 'number') return coll;
         const sk = storeKey(coll.name, readKey(ref, setPtr, setLen));
         const ml = readCopy(ref, memberPtr, memberLen).toString('latin1');
-        this.members.get(sk)?.delete(ml);
+        const set = this.members.get(sk);
+        if (set?.delete(ml)) this.members.set(sk, set);
         this.memberVersions.get(sk)?.delete(ml);
         this.recordWrite(db, coll);
         return 0;
@@ -1411,14 +1437,11 @@ export class DevDatabase {
         const sk = storeKey(coll.name, key);
         const idem = readIdem(ref, idemPtr);
         if (idem !== null) {
-            let seen = this.eventDedup.get(sk);
-            if (seen === undefined) {
-                seen = new Set();
-                this.eventDedup.set(sk, seen);
-            }
+            const seen = this.eventDedup.get(sk) ?? new Set<string>();
             const eventId = idem.toString('latin1');
             if (seen.has(eventId)) return 0;
             seen.add(eventId);
+            this.eventDedup.set(sk, seen);
         }
         const log = this.events.get(sk);
         const ev = readCopy(ref, evPtr, evLen);
@@ -1459,11 +1482,7 @@ export class DevDatabase {
         checkKeyValueSize(keyLen, evLen, 'event');
         const sk = storeKey(coll.name, readKey(ref, keyPtr, keyLen));
         const evid = readCopy(ref, evidPtr, evidLen).toString('latin1');
-        let seen = this.eventDedup.get(sk);
-        if (seen === undefined) {
-            seen = new Set();
-            this.eventDedup.set(sk, seen);
-        }
+        const seen = this.eventDedup.get(sk) ?? new Set<string>();
         if (seen.has(evid)) return 0; // already appended under this id
         const ev = readCopy(ref, evPtr, evLen);
         const sv = this.currentSchemaVersion(coll);
@@ -1485,6 +1504,7 @@ export class DevDatabase {
         }
         positions.set(evid, position);
         seen.add(evid);
+        this.eventDedup.set(sk, seen);
         const hlcs = this.eventHlcs.get(sk) ?? [];
         const now = BigInt(ref.now?.() ?? Date.now()) << 16n;
         this.eventClock = now > this.eventClock ? now : this.eventClock + 1n;
@@ -1581,12 +1601,9 @@ export class DevDatabase {
         if (typeof coll === 'number') return coll;
         if (seq <= 0n || hlc < 0n) throw new Error('Invalid event reference');
         const sk = storeKey(coll.name, readKey(ref, kp, kl));
-        let erased = this.erasedEvents.get(sk);
-        if (erased === undefined) {
-            erased = new Set();
-            this.erasedEvents.set(sk, erased);
-        }
+        const erased = this.erasedEvents.get(sk) ?? new Set<string>();
         erased.add(seq.toString() + ':' + hlc.toString());
+        this.erasedEvents.set(sk, erased);
         const position = Number(seq - 1n);
         const log = this.events.get(sk);
         if (
@@ -1850,9 +1867,11 @@ export class DevDatabase {
     ): number {
         const coll = collForOp(db, handle, DbOp.CapacitySetTotal, CollectionFamily.Capacity);
         if (typeof coll === 'number') return coll;
-        const l = this.capLedger(storeKey(coll.name, readKey(ref, keyPtr, keyLen)));
+        const sk = storeKey(coll.name, readKey(ref, keyPtr, keyLen));
+        const l = this.capLedger(sk);
         const t = BigInt(total);
         l.total = satI64(t < 0n ? 0n : t);
+        this.capacity.set(sk, l);
         this.recordWrite(db, coll);
         return 0;
     }
@@ -1899,7 +1918,8 @@ export class DevDatabase {
         const idem = readIdem(ref, idemPtr);
         const ttl = Math.min(Math.max(0, Number(ttlMs)), MAX_RESERVATION_TTL_MS);
         const requestedId = idem === null ? null : reservationIdFromIdem(coll, key, idem);
-        const l = this.capLedger(storeKey(coll.name, key));
+        const sk = storeKey(coll.name, key);
+        const l = this.capLedger(sk);
         const now = ref.now?.() ?? Date.now();
         this.capPrune(l, now);
         if (requestedId !== null) {
@@ -1916,6 +1936,7 @@ export class DevDatabase {
             return ABSENT; // never oversell; bound the reservation count
         const id = requestedId ?? l.nextId++;
         l.reservations.set(id, { amount: want, expiresMs: now + ttl, confirmed: false });
+        this.capacity.set(sk, l);
         this.recordWrite(db, coll);
         const out = Buffer.alloc(8);
         out.writeBigUInt64LE(id);
@@ -1936,11 +1957,13 @@ export class DevDatabase {
     ): number {
         const coll = collForOp(db, handle, DbOp.CapacityConfirm, CollectionFamily.Capacity);
         if (typeof coll === 'number') return coll;
-        const l = this.capLedger(storeKey(coll.name, readKey(ref, keyPtr, keyLen)));
+        const sk = storeKey(coll.name, readKey(ref, keyPtr, keyLen));
+        const l = this.capLedger(sk);
         this.capPrune(l, ref.now?.() ?? Date.now());
         const r = l.reservations.get(BigInt(reservationId));
         if (r === undefined) return 0;
         r.confirmed = true;
+        this.capacity.set(sk, l);
         this.recordWrite(db, coll);
         return 1;
     }
@@ -1957,12 +1980,14 @@ export class DevDatabase {
     ): number {
         const coll = collForOp(db, handle, DbOp.CapacityCancel, CollectionFamily.Capacity);
         if (typeof coll === 'number') return coll;
-        const l = this.capLedger(storeKey(coll.name, readKey(ref, keyPtr, keyLen)));
+        const sk = storeKey(coll.name, readKey(ref, keyPtr, keyLen));
+        const l = this.capLedger(sk);
         this.capPrune(l, ref.now?.() ?? Date.now());
         const id = BigInt(reservationId);
         const r = l.reservations.get(id);
         if (r === undefined || r.confirmed) return 0;
         l.reservations.delete(id);
+        this.capacity.set(sk, l);
         this.recordWrite(db, coll);
         return 1;
     }
@@ -2044,6 +2069,8 @@ export class DevDatabase {
         this.clear();
         this.catalog = { kind: 'no-section' };
         this.persistPath = null;
+        this.savedChanges = this.changes.value;
+        this.persistFailing = false;
     }
 
     /** Test-only: seed the catalog directly. Number values default to record-family entries. */
