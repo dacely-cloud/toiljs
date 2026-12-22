@@ -107,7 +107,7 @@ export class Challenge {
     accountId: Uint8Array = new Uint8Array(0);
 }
 
-/** The lookup key for a login 2FA challenge: 16 random bytes minted per login.
+/** The lookup key for a login 2FA challenge: the slot of the id minted per login.
  *  Lives in its OWN collection (twoFaLogins), a SEPARATE NAMESPACE from
  *  confirm/reset TokenId, so a confirm/reset token can never resolve here. */
 @data
@@ -141,6 +141,7 @@ export class TwoFaChallenge {
     settingsRevision: u64 = 0;
     encryptedSecret: Uint8Array = new Uint8Array(0);
     accountId: Uint8Array = new Uint8Array(0);
+    id: Uint8Array = new Uint8Array(0); // append-only: the full id; the row key holds its slot
 }
 
 @data

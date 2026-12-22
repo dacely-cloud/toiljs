@@ -38,6 +38,7 @@ import {
     UsernameTakenError,
     WeakPasswordError,
 } from '../src/client/auth.js';
+import { ristretto255_oprf } from '@noble/curves/ed25519.js';
 import { DataReader, DataWriter } from '../src/io/codec.js';
 
 const EXAMPLE_WASM = path.resolve(
@@ -633,6 +634,37 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         },
         60_000,
     );
+
+    it('abandoned sign-ins stay bounded, and a foreign id does not consume a pending one', async () => {
+        const rows = (): string[] =>
+            [...(devDb as unknown as { store: Map<string, Buffer> }).store.keys()].filter((key) =>
+                key.startsWith('AuthDb/challenges\0'),
+            );
+        await Auth.register('slots', 'pw-slots-strongA1', 'slots@x.com');
+        const start = new DataWriter().writeString('slots').writeBytes(ristretto255_oprf.oprf.blind(new Uint8Array(32)).blinded).toBytes();
+        const post = (path: string, body: Uint8Array): Uint8Array =>
+            mod.dispatch({ method: 'POST', path, headers: [['host', 'localhost:3000']], body }).body;
+        for (let i = 0; i < 700; i++) {
+            __resetRatelimitForTests();
+            expect(new DataReader(new Uint8Array(post('/auth/login/start', start))).readBytes()).toHaveLength(16);
+        }
+        expect(rows().length).toBeGreaterThan(1);
+        expect(rows().length).toBeLessThanOrEqual(256);
+
+        const plain = globalThis.fetch;
+        globalThis.fetch = (async (input: string, init?: RequestInit): Promise<Response> => {
+            if (input.endsWith('/login/finish')) {
+                const cid = new DataReader(new Uint8Array(init?.body as ArrayBuffer)).readBytes();
+                cid[15] ^= 1;
+                const before = rows().length;
+                post('/auth/login/finish', new DataWriter().writeBytes(cid).writeBytes(new Uint8Array(1)).writeBytes(new Uint8Array(1)).toBytes());
+                expect(rows()).toHaveLength(before);
+            }
+            return plain(input, init);
+        }) as typeof fetch;
+        await login('slots', 'pw-slots-strongA1');
+        expect(jar.get('toil_sess')).toBeTruthy();
+    }, 60_000);
 
     it('password reset advances the credential revision and lets no older sign-in act in between', async () => {
         const store = (devDb as unknown as { store: Map<string, Buffer> }).store;

@@ -5,21 +5,32 @@
  * counters — no atomics. The clock is passed in (`Date.now()` in prod, a fake in
  * tests).
  */
+import { ExpiringMap } from '../config/expiring-map.js';
+
 const DEDUP_WINDOW_MS = 30_000; // identical (recipient, purpose) within 30s is collapsed
 const RECIPIENT_WINDOW_MS = 60 * 60 * 1000; // per-recipient hourly cap
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+interface Bucket {
+    start: number;
+    count: number;
+}
+
 /** Per-key fixed window: admits up to `limit` events per `windowMs`. */
 class FixedWindow {
-    private readonly buckets = new Map<string, { start: number; count: number }>();
+    private readonly buckets: ExpiringMap<Bucket>;
+
+    constructor(private readonly windowMs: number) {
+        this.buckets = new ExpiringMap((b, now) => now - b.start >= windowMs);
+    }
 
     /** `true` if this event is admitted (and counted); `false` if over the limit. */
-    check(key: string, limit: number, windowMs: number, now: number): boolean {
-        let b = this.buckets.get(key);
-        if (b === undefined || now - b.start >= windowMs) {
-            b = { start: now, count: 0 };
-            this.buckets.set(key, b);
+    check(key: string, limit: number, now: number): boolean {
+        const b = this.buckets.resolve(key, now, () => ({ start: now, count: 0 }));
+        if (now - b.start >= this.windowMs) {
+            b.start = now;
+            b.count = 0;
         }
         if (b.count < limit) {
             b.count++;
@@ -76,14 +87,14 @@ class SlidingWindow {
 }
 
 export class EmailCaps {
-    private readonly dedup = new FixedWindow();
-    private readonly recipient = new FixedWindow();
+    private readonly dedup = new FixedWindow(DEDUP_WINDOW_MS);
+    private readonly recipient = new FixedWindow(RECIPIENT_WINDOW_MS);
     private readonly minute = new SlidingWindow(MINUTE_MS);
     private readonly day = new SlidingWindow(DAY_MS);
 
     /** A repeat (recipient, purpose) inside the dedup window → collapse to the first. */
     isDuplicate(to: string, purpose: string, now: number): boolean {
-        return !this.dedup.check(`${to}\0${purpose}`, 1, DEDUP_WINDOW_MS, now);
+        return !this.dedup.check(`${to}\0${purpose}`, 1, now);
     }
 
     /**
@@ -102,6 +113,6 @@ export class EmailCaps {
 
     /** Whether this recipient is under its hourly cap (counts the send on success). */
     recipientOk(to: string, capPerHour: number, now: number): boolean {
-        return this.recipient.check(to, Math.max(1, capPerHour), RECIPIENT_WINDOW_MS, now);
+        return this.recipient.check(to, Math.max(1, capPerHour), now);
     }
 }

@@ -333,6 +333,22 @@ function deriveSalt(host: string, username: string): Uint8Array {
     return crypto.sha256Text('toil-auth-salt-v1:' + host + '\x00' + username).slice(0, 16);
 }
 
+/**
+ * An id for a pending sign-in: 7 bytes naming the account (from its public salt, so an unknown
+ * user looks the same), one random slot, 8 random bytes. Rows are keyed by the first 8 bytes,
+ * so abandoned sign-ins are overwritten and an account never holds more than 256.
+ */
+function pendingId(host: string, username: string): Uint8Array {
+    const id = randomBytes(16);
+    id.set(deriveSalt(host, username).subarray(0, 7));
+    return id;
+}
+
+/** The row slot of a {@link pendingId}. */
+function slotOf(id: Uint8Array): Uint8Array {
+    return id.slice(0, 8);
+}
+
 /** The one-time-token lookup key: SHA-256 of `host || 0x00 || rawToken`. Storing
  *  only the hash means a leak of the token store yields nothing usable (the raw
  *  token lives only in the emailed link); folding the tenant realm IN means the
@@ -505,14 +521,16 @@ class Auth {
         const settings = FactorRepository.read(h, this.factorName(acct), acct.twoFactorMethod, state);
         const w = new DataWriter();
         if (settings.method != TWOFA_NONE) {
-            const raw = randomBytes(16);
+            const raw = pendingId(h, username);
             const ch = new TwoFaChallenge();
+            ch.id = raw;
             ch.username = username; ch.accountId = acct.accountId; ch.method = settings.method;
             ch.settingsRevision = settings.revision; ch.encryptedSecret = settings.encryptedSecret;
             ch.exp = nowSecs() + TWOFA_TTL_SECS; ch.sessionVersion = 3; ch.sessionEpoch = epoch;
             ch.codeHash = settings.method == TWOFA_TOTP ? new Uint8Array(1) :
                 this.twoFaDeliver(h, settings.method, username, acct.email, 'Your login code', 'sign in');
-            if (ch.codeHash.length == 0 || !AuthDb.twoFaLogins.create(new TwoFaId(h, raw), ch)) return fail();
+            if (ch.codeHash.length == 0) return fail();
+            AuthDb.twoFaLogins.upsert(new TwoFaId(h, slotOf(raw)), ch);
             w.writeU8(ST_TWOFA_REQUIRED).writeBytes(raw);
         } else w.writeU8(ST_OK).writeBytes(userData);
         const response = Response.bytes(w.toBytes());
@@ -717,7 +735,7 @@ class Auth {
 
         const h = realm(ctx);
         const known = this.account(new Username(h, username));
-        const cid = randomBytes(16);
+        const cid = pendingId(h, username);
         const nonce = randomBytes(32);
         const iat = nowSecs();
         const exp = iat + CHALLENGE_TTL_SECS;
@@ -736,7 +754,7 @@ class Auth {
             c.sessionEpoch = SessionEpochs.current(__toilEncodeAuthUser(this.stableUserId(ctx, h, username, account), username));
             c.sessionVersion = 3;
             c.accountId = this.incarnation(account);
-            AuthDb.challenges.create(new ChallengeId(h, cid), c);
+            AuthDb.challenges.upsert(new ChallengeId(h, slotOf(cid)), c);
         }
 
         const w = new DataWriter();
@@ -768,8 +786,12 @@ class Auth {
 
         // 1. CONSUME FIRST: atomic fetch-and-delete. Unknown/used/expired => fail.
         //    The challenge is realm-keyed, so one minted on another domain misses.
-        const ch = AuthDb.challenges.getDelete(new ChallengeId(h, cid));
-        if (ch == null) return fail();
+        //    A guessed slot with another id must not consume someone's pending login.
+        const challengeKey = new ChallengeId(h, slotOf(cid));
+        const pending = AuthDb.challenges.getCurrentSnapshot(challengeKey);
+        if (pending == null || !ctEqual(pending.value.cid, cid)) return fail();
+        if (!AuthDb.challenges.compareDeleteSnapshot(challengeKey, pending)) return fail();
+        const ch = pending.value;
         if (ch.sessionVersion != 3) return fail();
         if (nowSecs() >= ch.exp) return fail();
 
@@ -822,7 +844,7 @@ class Auth {
             SessionEpochs.read(crypto.toHex(this.stableUserId(ctx, h, ch.username, acct, false))));
         const factorMethod = loginSettings.method;
         if (factorMethod != TWOFA_NONE) {
-            const raw = randomBytes(16); // the twoFaId the client echoes to /2fa/verify
+            const raw = pendingId(h, ch.username); // the twoFaId the client echoes to /2fa/verify
             const codeHash = factorMethod == TWOFA_TOTP ? new Uint8Array(1) : this.twoFaDeliver(
                 h,
                 factorMethod,
@@ -833,6 +855,7 @@ class Auth {
             );
             if (codeHash.length == 0) return fail(); // unsupported/misconfigured method
             const c2 = new TwoFaChallenge();
+            c2.id = raw;
             c2.username = ch.username;
             c2.accountId = ch.accountId;
             c2.method = factorMethod;
@@ -844,7 +867,7 @@ class Auth {
             c2.sessionEpoch = ch.sessionEpoch;
             c2.sessionVersion = 3;
             c2.targetMethod = TWOFA_NONE; // a LOGIN challenge changes no method on success
-            AuthDb.twoFaLogins.create(new TwoFaId(h, raw), c2);
+            AuthDb.twoFaLogins.upsert(new TwoFaId(h, slotOf(raw)), c2);
 
             const w2 = new DataWriter();
             w2.writeU8(ST_TWOFA_REQUIRED);
@@ -1161,12 +1184,13 @@ class Auth {
         if (!r.ok || id.length != 16) return fail();
         const h = realm(ctx);
 
-        const key = new TwoFaId(h, id);
+        const key = new TwoFaId(h, slotOf(id));
         // PEEK (not consume): a wrong guess must NOT burn the challenge (a typo
         // would otherwise lock the user out) until the attempt cap is reached.
         const observed = AuthDb.twoFaLogins.getCurrentSnapshot(key);
         if (observed == null) return fail();
         const ch = observed.value;
+        if (!ctEqual(ch.id, id)) return fail();
         if (ch.sessionVersion != 3) return fail(); // reject pre-upgrade pending logins
         if (nowSecs() >= ch.exp || ch.attempts >= TWOFA_MAX_ATTEMPTS) {
             AuthDb.twoFaLogins.compareDeleteSnapshot(key, observed); // never delete a replacement
