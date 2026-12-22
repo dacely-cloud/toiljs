@@ -1,7 +1,7 @@
 /** Generate API reference pages using the TypeScript 7 native checker. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { API, SymbolFlags } from 'typescript/unstable/sync';
+import { API, SymbolFlags } from 'typescript/sync';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'build/docs');
@@ -17,12 +17,12 @@ fs.mkdirSync(out, { recursive: true });
 const api = new API({ cwd: root });
 let snapshot;
 try {
-    snapshot = api.updateSnapshot({
+    snapshot = api.createSnapshot({
         openProjects: modules.map((name) => path.join(root, `tsconfig.${name}.json`)),
     });
     const index = [];
     for (const name of modules) {
-        const project = snapshot.getProject(path.join(root, `tsconfig.${name}.json`));
+        const project = snapshot.getConfiguredProject(path.join(root, `tsconfig.${name}.json`));
         if (!project) throw new Error(`Missing documentation project: ${name}`);
         const source = project.program.getSourceFile(path.join(root, `src/${name}/index.ts`));
         if (!source) throw new Error(`Missing entry point: ${name}`);

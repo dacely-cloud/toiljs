@@ -44,12 +44,12 @@ describe('update compiler policy', () => {
         const root = project({ typescript: '^6.0.3', react: '^19.2.0' });
         mocks.capture.mockResolvedValue({
             code: 0,
-            stdout: '{"typescript":"^7.0.2","react":"^19.3.0"}',
+            stdout: '{"typescript":"^7.1.2","react":"^19.3.0"}',
             stderr: '',
         });
         await runUpdate({ cwd: root, yes: true });
         expect(read(root).devDependencies).toEqual({
-            typescript: '^7.0.2',
+            typescript: '^7.1.2',
             react: '^19.3.0',
             ...TEST_DEPENDENCIES,
         });
@@ -63,9 +63,9 @@ describe('update compiler policy', () => {
         const root = project({ typescript: '^6.0.3' });
         mocks.capture
             .mockResolvedValueOnce({ code: 0, stdout: '{"typescript":"^8.0.0"}', stderr: '' })
-            .mockResolvedValueOnce({ code: 0, stdout: '["7.0.2","7.1.0"]', stderr: '' });
+            .mockResolvedValueOnce({ code: 0, stdout: '["7.1.2","7.2.0"]', stderr: '' });
         await runUpdate({ cwd: root, yes: true, target: 'patch' });
-        expect(read(root).devDependencies.typescript).toBe('^7.1.0');
+        expect(read(root).devDependencies.typescript).toBe('^7.2.0');
         expect(mocks.capture).toHaveBeenLastCalledWith(
             'npm',
             ['view', 'typescript@7', 'version', '--json'],
@@ -77,7 +77,7 @@ describe('update compiler policy', () => {
         const root = project({ typescript: '^6.0.3', react: '^19.2.0' });
         mocks.capture.mockResolvedValue({
             code: 0,
-            stdout: '{"typescript":"^7.0.2","react":"^19.3.0"}',
+            stdout: '{"typescript":"^7.1.2","react":"^19.3.0"}',
             stderr: '',
         });
         mocks.multiselect.mockResolvedValue(['react']);
@@ -89,7 +89,7 @@ describe('update compiler policy', () => {
 
 describe('update testing setup', () => {
     it('sets up and installs testing even when dependency ranges are already current', async () => {
-        const root = project({ typescript: '^7.0.2' });
+        const root = project({ typescript: '^7.1.2' });
         mocks.capture.mockResolvedValue({ code: 0, stdout: '{}', stderr: '' });
         await runUpdate({ cwd: root, yes: true });
         expect(read(root).devDependencies).toMatchObject(TEST_DEPENDENCIES);
@@ -99,7 +99,7 @@ describe('update testing setup', () => {
         });
     });
     it('leaves testing untouched when updates are declined', async () => {
-        const root = project({ typescript: '^7.0.2', react: '^19.2.0' });
+        const root = project({ typescript: '^7.1.2', react: '^19.2.0' });
         mocks.capture.mockResolvedValue({ code: 0, stdout: '{"react":"^19.3.0"}', stderr: '' });
         mocks.multiselect.mockResolvedValue([]);
         await runUpdate({ cwd: root });
@@ -109,7 +109,7 @@ describe('update testing setup', () => {
     });
     it('withholds unsupported test runner majors and couples Vitest to coverage updates', async () => {
         const root = project({
-            typescript: '^7.0.2',
+            typescript: '^7.1.2',
             vitest: '^5.0.3',
             '@vitest/coverage-v8': '^5.0.3',
         });
@@ -125,7 +125,7 @@ describe('update testing setup', () => {
         expect(read(root).devDependencies.webdriverio).toBe(TEST_DEPENDENCIES.webdriverio);
     });
     it('holds back a future Vitest major instead of breaking the native preset', async () => {
-        const root = project({ typescript: '^7.0.2', ...TEST_DEPENDENCIES });
+        const root = project({ typescript: '^7.1.2', ...TEST_DEPENDENCIES });
         mocks.capture.mockResolvedValue({
             code: 0,
             stdout: '{"vitest":"^6.0.0","@vitest/coverage-v8":"^6.0.0"}',
@@ -139,7 +139,7 @@ describe('update testing setup', () => {
     });
 
     it('reports failed testing installation through the shell exit code', async () => {
-        const root = project({ typescript: '^7.0.2' });
+        const root = project({ typescript: '^7.1.2' });
         mocks.capture.mockResolvedValue({ code: 0, stdout: '{}', stderr: '' });
         mocks.run.mockRejectedValue(new Error('installer failed'));
         await runUpdate({ cwd: root, yes: true });

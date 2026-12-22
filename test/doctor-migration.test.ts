@@ -75,7 +75,7 @@ describe('doctor TypeScript 7 migration', () => {
             'peerDependencies',
             'optionalDependencies',
         ])
-            expect(pkg[field].typescript).toBe('^7.0.2');
+            expect(pkg[field].typescript).toBe('^7.1.2');
         const editor = JSON.parse(fs.readFileSync(path.join(dir, '.vscode/settings.json'), 'utf8'));
         expect(editor['js/ts.experimental.useTsgo']).toBe(true);
         expect(editor['typescript.tsdk']).toBeUndefined();

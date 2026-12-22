@@ -92,7 +92,7 @@ export function checkPeer(name: string, installed: string | null, range: string)
 
 /**
  * The major a dependency range floats to: the first number in the range, once the comparators are
- * stripped (`^7.0.2` -> 7, `>=6.0.0 <7.0.0` -> 6). Returns null for a range that names no version
+ * stripped (`^7.1.2` -> 7, `>=6.0.0 <7.0.0` -> 6). Returns null for a range that names no version
  * (`*`, `latest`), which is treated as "unpinned" rather than "unsupported".
  */
 export function rangeMajor(range: string): number | null {

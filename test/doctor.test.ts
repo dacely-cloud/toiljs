@@ -94,11 +94,13 @@ describe('config + environment checks', () => {
     });
 
     it('requires an installed TypeScript 7 compiler', () => {
-        expect(checkTypeScript('7.0.2', '^7.0.2').status).toBe('pass');
-        expect(checkTypeScript('6.0.3', '^7.0.2').status).toBe('fail');
-        expect(checkTypeScript('8.0.0', '^7.0.2').status).toBe('fail');
+        expect(checkTypeScript('7.1.2', '^7.1.2').status).toBe('pass');
+        expect(checkTypeScript('6.0.3', '^7.1.2').status).toBe('fail');
+        // 7.0 has a different compiler API than the one doctor and the lint preset call.
+        expect(checkTypeScript('7.0.2', '^7.1.2').status).toBe('fail');
+        expect(checkTypeScript('8.0.0', '^7.1.2').status).toBe('fail');
         expect(checkTypeScript(null, null).status).toBe('fail');
-        expect(checkTypeScript('6.0.3', '^6.0.3').fix).toContain('^7.0.2');
+        expect(checkTypeScript('6.0.3', '^6.0.3').fix).toContain('^7.1.2');
     });
 
     it('rejects declarations that can install another major or an unsupported release', () => {
@@ -107,20 +109,21 @@ describe('config + environment checks', () => {
             '>=7',
             '*',
             'latest',
-            '^7.0.2 || ^8',
-            '^7.0.0',
+            '^7.1.2 || ^8',
+            '^7.0.2',
+            '7.1.x',
             '7.0.3-beta.1',
-            'npm:typescript@^7.0.2',
+            'npm:typescript@^7.1.2',
         ]) {
-            expect(checkTypeScript('7.0.2', range).status, range).toBe('fail');
+            expect(checkTypeScript('7.1.2', range).status, range).toBe('fail');
         }
-        for (const range of ['^7.0.2', '~7.0.2', '7.0.2', '>=7.0.2 <8', '7.1.x']) {
-            expect(checkTypeScript('7.0.2', range).status, range).toBe('pass');
+        for (const range of ['^7.1.2', '~7.1.2', '7.1.2', '>=7.1.2 <8', '7.2.x']) {
+            expect(checkTypeScript('7.1.2', range).status, range).toBe('pass');
         }
     });
 
     it('rangeMajor reads the major a range floats to, ignoring comparators', () => {
-        expect(rangeMajor('^7.0.2')).toBe(7);
+        expect(rangeMajor('^7.1.2')).toBe(7);
         expect(rangeMajor('>=6.0.0 <7.0.0')).toBe(6);
         expect(rangeMajor('~6.0')).toBe(6);
         expect(rangeMajor('*')).toBe(null);

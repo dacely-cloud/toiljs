@@ -1,8 +1,8 @@
 import { minVersion, satisfies, subset, validRange } from 'semver';
 
 /** TypeScript 7 is the only supported compiler major. */
-export const TYPESCRIPT_SUPPORTED = '>=7.0.2 <8.0.0';
-export const TYPESCRIPT_FIX_RANGE = '^7.0.2';
+export const TYPESCRIPT_SUPPORTED = '>=7.1.2 <8.0.0';
+export const TYPESCRIPT_FIX_RANGE = '^7.1.2';
 
 export function isSupportedTypeScriptVersion(version: string): boolean {
     return satisfies(version, TYPESCRIPT_SUPPORTED);

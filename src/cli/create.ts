@@ -153,11 +153,11 @@ function scaffold(
         ...TEST_DEPENDENCIES,
         '@types/react': '^19.3.4',
         '@types/react-dom': '^19.3.0',
-        oxlint: '^1.98.0',
-        'oxlint-tsgolint': '^7.0.2009',
+        oxlint: '^1.99.0',
+        'oxlint-tsgolint': '^7.1.2000',
         prettier: '^3.10.3',
         toilscript: '>=0.1.68',
-        typescript: '^7.0.2',
+        typescript: '^7.1.2',
     };
     for (const dep of requiredPackages(features).sort()) {
         devDependencies[dep] = PKG_VERSION[dep] ?? 'latest';

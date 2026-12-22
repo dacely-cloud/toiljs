@@ -1,7 +1,8 @@
 /** Oxlint plugin using the TypeScript 7 native checker for branded byte arrays. */
 import path from 'node:path';
-import { API } from 'typescript/unstable/sync';
-import { SyntaxKind } from 'typescript/unstable/ast';
+import { serverFS } from 'typescript/fs';
+import { API } from 'typescript/sync';
+import { SyntaxKind } from 'typescript/ast';
 
 function isUint8ArrayType(type, checker, ancestors = new Set()) {
     if (!type || ancestors.has(type.id)) return false;
@@ -99,13 +100,20 @@ export const rule = {
                 const api = new API({
                     cwd: context.cwd,
                     fs: {
+                        directoryExists: serverFS.useOS,
+                        fileExists: serverFS.useOS,
+                        getAccessibleEntries: serverFS.useOS,
+                        realpath: serverFS.useOS,
+                        stat: serverFS.useOS,
+                        writeFile: serverFS.error,
+                        removeFile: serverFS.error,
                         readFile: (name) =>
-                            path.resolve(name) === file ? context.sourceCode.text : undefined,
+                            path.resolve(name) === file ? context.sourceCode.text : serverFS.useOS,
                     },
                 });
                 let snapshot;
                 try {
-                    snapshot = api.updateSnapshot({ openFiles: [file] });
+                    snapshot = api.createSnapshot({ openFiles: [file] });
                     const project = snapshot.getDefaultProjectForFile(file);
                     if (!project) throw new Error(`No TypeScript 7 project for ${file}`);
                     const checker = project.checker;

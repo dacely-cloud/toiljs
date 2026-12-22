@@ -1,6 +1,6 @@
 # TypeScript 7 toolchain migration
 
-The framework, CLI, client, Vite builds, and declaration output use TypeScript 7.0.2 or newer
+The framework, CLI, client, Vite builds, and declaration output use TypeScript 7.1.2 or newer
 within major 7. The WebAssembly backend remains the toilscript dialect and is checked by the
 toilscript compiler during `toiljs build --server`.
 

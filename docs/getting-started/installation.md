@@ -28,7 +28,7 @@ You also need a package manager. **npm** comes with Node.js, so you already have
 
 ### TypeScript 7
 
-toiljs requires **TypeScript 7** (`>=7.0.2 <8.0.0`). The native compiler is shipped in the
+toiljs requires **TypeScript 7** (`>=7.1.2 <8.0.0`). The native compiler is shipped in the
 `typescript` package and still uses the `tsc` command. Vite 8 bundles the React 19 frontend.
 Route metadata and search indexing use Oxc parsing; they do not need the old JavaScript compiler API.
 
@@ -36,7 +36,7 @@ For an existing project:
 
 ```sh
 npm uninstall eslint typescript-eslint @typescript-eslint/utils @eslint/js @eslint-react/eslint-plugin eslint-plugin-react-refresh
-npm install -D typescript@^7.0.2 oxlint@latest oxlint-tsgolint@latest
+npm install -D typescript@^7.1.2 oxlint@latest oxlint-tsgolint@latest
 ```
 
 Replace `eslint.config.js` with `oxlint.config.ts`:
@@ -53,7 +53,7 @@ rules run in tsgolint; the custom byte-array Oxlint plugin queries the TypeScrip
 See [toolchain migration](./typescript7.md) for custom configurations and editor setup.
 
 `toiljs doctor` checks the installed compiler, the declared version range, and type-aware lint
-configuration. `doctor --fix` migrates TypeScript declarations to `^7.0.2`. Reinstall afterward.
+configuration. `doctor --fix` migrates TypeScript declarations to `^7.1.2`. Reinstall afterward.
 `toiljs update` only applies TypeScript ranges confined to supported 7.x versions, including when
 using `--target patch` on an older project.
 

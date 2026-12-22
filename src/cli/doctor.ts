@@ -681,22 +681,21 @@ export async function checkNativeTypeScriptConfig(root: string): Promise<Check> 
             fix: 'Create a tsconfig.json extending toiljs/tsconfig.',
         };
     try {
-        const apiPath = createRequire(path.join(root, 'package.json')).resolve(
-            'typescript/unstable/sync',
-        );
+        const apiPath = createRequire(path.join(root, 'package.json')).resolve('typescript/sync');
         const native = (await import(
             pathToFileURL(apiPath).href
-        )) as typeof import('typescript/unstable/sync');
+        )) as typeof import('typescript/sync');
         const api = new native.API({ cwd: root });
-        let snapshot: ReturnType<typeof api.updateSnapshot> | undefined;
+        let snapshot: ReturnType<typeof api.createSnapshot> | undefined;
         try {
-            snapshot = api.updateSnapshot({ openProjects: [configPath] });
-            const project = snapshot.getProject(configPath);
+            snapshot = api.createSnapshot({ openProjects: [configPath] });
+            const project = snapshot.getConfiguredProject(configPath);
             if (!project) throw new Error('The native compiler could not load tsconfig.json.');
+            const errorCategory: number = native.DiagnosticCategory.Error;
             const diagnostics = [
                 ...project.program.getConfigFileParsingDiagnostics(),
                 ...project.program.getProgramDiagnostics(),
-            ].filter((diagnostic) => diagnostic.category === native.DiagnosticCategory.Error);
+            ].filter((diagnostic) => diagnostic.category === errorCategory);
             return {
                 ...check,
                 status: diagnostics.length ? 'fail' : 'pass',

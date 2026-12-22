@@ -45,7 +45,7 @@ describe('buildRows', () => {
 
 describe('withheldUpgrades', () => {
     it('offers TypeScript 7 updates', () => {
-        expect(withheldUpgrades({ typescript: '^7.0.2', react: '^20.0.0' })).toEqual([]);
+        expect(withheldUpgrades({ typescript: '^7.1.2', react: '^20.0.0' })).toEqual([]);
     });
 
     it('withholds TypeScript 6 and future majors', () => {

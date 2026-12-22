@@ -126,8 +126,7 @@ async function tailwindPlugin(root: string): Promise<PluginOption | undefined> {
 }
 
 /** Splits React's runtime into its own long-lived chunk for better caching. */
-function manualChunks(id: string): string | undefined {
-    if (!id.includes('node_modules')) return undefined;
+function reactChunk(id: string): string | null {
     if (
         id.includes('node_modules/react-dom') ||
         id.includes('node_modules/react/') ||
@@ -135,7 +134,18 @@ function manualChunks(id: string): string | undefined {
     ) {
         return 'react';
     }
-    return undefined;
+    return null;
+}
+
+/** An app that splits chunks itself replaces the framework's split; Rolldown ignores
+ *  `manualChunks` when `codeSplitting` is also present. */
+function splitsChunks(vite: InlineConfig): boolean {
+    return [vite.build?.rolldownOptions?.output]
+        .flat()
+        .some(
+            (output) =>
+                output !== undefined && ('manualChunks' in output || 'codeSplitting' in output),
+        );
 }
 
 /**
@@ -240,7 +250,9 @@ export async function createViteConfig(cfg: ResolvedToilConfig): Promise<InlineC
                 output: {
                     chunkFileNames: 'assets/[name]-[hash].js',
                     assetFileNames: (assetInfo) => assetFileName(assetInfo.names[0] ?? ''),
-                    manualChunks,
+                    ...(splitsChunks(cfg.vite)
+                        ? {}
+                        : { codeSplitting: { groups: [{ name: reactChunk }] } }),
                 },
             },
         },

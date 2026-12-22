@@ -106,7 +106,7 @@ try {
     const compiler = JSON.parse(
         fs.readFileSync(path.join(app, 'node_modules/typescript/package.json'), 'utf8'),
     );
-    assert.ok(satisfies(compiler.version, '>=7.0.2 <8.0.0'));
+    assert.ok(satisfies(compiler.version, '>=7.1.2 <8.0.0'));
     npm(['run', 'build'], app);
     npm(['run', 'typecheck'], app);
     npm(['run', 'lint', '--', '--format', 'default', '--threads', '1'], app);
