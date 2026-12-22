@@ -100,6 +100,18 @@ What this means in practice:
 
 Each family page spells out its own consistency behavior, so you always know what to expect.
 
+## When an operation fails
+
+A failed operation never looks like an answer:
+
+- Reads that return `null` (`get`, `getDelete`, `lookup`, `Events.last`) and the writes
+  `create`, `enqueue`, `confirm` and `cancel`, which return `false`, record why in
+  `Db.lastError()`. Read it right after the call. `DbError.None` means a plain answer: there
+  is no such row, or the store refused (the key exists, the reservation is unknown). Anything
+  else is a failure, and `Db.isRetryable(error)` tells whether a retry can help.
+- Every other operation **traps** (aborts the request) when the store is unavailable,
+  including `exists`, `contains`, `append`, `add`, `setTotal` and `release`.
+
 ## Choosing a family: the decision guide
 
 Start from what you are trying to do, not from a data structure. This table maps a real need to the family that was built for it.

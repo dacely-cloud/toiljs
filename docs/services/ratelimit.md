@@ -32,7 +32,9 @@ The shape is `@ratelimit(strategy, limit, window)`:
 - **`strategy`** is a `RateLimit` value: `RateLimit.FixedWindow`, `RateLimit.SlidingWindow`, `RateLimit.TokenBucket`, or `RateLimit.TrailingWindow`. It is an ambient global, so you do not import it.
 - **`limit`** and **`window`** are two whole numbers. Their exact meaning depends on the strategy (see the table below). Fixed and sliding windows count aligned buckets; `TrailingWindow` enforces the exact trailing period.
 
-Both numbers must be plain integer literals. A malformed decorator emits no guard at all (it fails safe) rather than compiling something wrong, the same rule as [`@cache`](./caching.md).
+Both numbers may be literals, named constants or constant expressions (`5 * MINUTE`). A decorator the compiler cannot turn into a guard is a **compile error**, so a route never ships without the limit you wrote.
+
+Put it on a `@rest` or `@service` **class** to cover every route in it. Each route still has its own budget, and a route with its own `@ratelimit` uses that one instead.
 
 ## What a rejected request looks like
 
@@ -176,7 +178,7 @@ The order is fixed and safe: rate limiting runs **first** (so even unauthenticat
 
 ## Gotchas and current limits
 
-- **Route-level only.** Put `@ratelimit` on each route you want limited. There is no controller-wide form yet (unlike `@auth`, which you can put on a whole class).
+- **A class-level limit is per route, not shared.** `@ratelimit` on a class gives each of its routes a separate budget of that size.
 - **Keyed on IP today.** The decorator keys on the client IP. Users behind a shared IP (a corporate network, a mobile carrier gateway) share a bucket, so do not set login limits so low that a busy office trips them. A per-user key (limiting by account instead of IP) exists in the runtime but is not yet exposed through the decorator. You can still get per-user limiting today by calling [`RateLimitService.guardKeyed`](#per-user-limits-with-a-custom-key) directly.
 - **`TokenBucket`'s second number is a rate, not a duration.** For the bucket, `window` means "tokens refilled per second", not "seconds". Re-read the table if it surprises you.
 - **Same behavior in dev.** `toiljs dev` runs a single-process mirror of all three strategies, so a limited route behaves the same locally as on the edge.
@@ -185,5 +187,5 @@ The order is fixed and safe: rate limiting runs **first** (so even unauthenticat
 
 - [Auth, sessions, and `@user`](../auth/usage.md): `@ratelimit` runs before the `@auth` guard, so it protects the login itself.
 - [Email](./email.md): pair `@ratelimit` with email triggers (verification codes, password resets) to blunt abuse.
-- [Caching](./caching.md): the other pre-handler guard; both fail safe on a malformed decorator.
+- [Caching](./caching.md): the other pre-handler decorator. `@ratelimit` and `@auth` stop the build when malformed; a malformed `@cache` only means "not cached".
 - [Every decorator](../concepts/decorators.md).

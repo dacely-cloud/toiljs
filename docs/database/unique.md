@@ -44,7 +44,7 @@ class AppDb {
 | --- | --- | --- | --- |
 | `lookup` | `lookup(key: K): V \| null` | the current owner, or `null` if unclaimed | find out who owns a name |
 | `claim` | `claim(key: K, value: V): ClaimResult<V>` | a `ClaimResult` (see below) | try to take a name for an owner |
-| `release` | `release(key: K, value: V): void` | nothing; **traps** if you are not the owner | give a name back |
+| `release` | `release(key: K, value: V): bool` | `true` if you owned the key and it is now free, `false` if you were not the owner | give a name back |
 
 `lookup` is a read, so it works in any function. `claim` and `release` are writes, so they need an **Action** (a `@post` route or an `@action`); see [Setup](./setup.md#how-access-is-gated-query-action-and-friends).
 
@@ -106,10 +106,10 @@ Because claims are serialized at the key's home, this is race-safe. If two reque
 
 ### `release`
 
-`release` gives a claim back so the key becomes available again. Only the **current owner** may release: you pass both the key and the owner value, and if that value is not the current owner, `release` **traps** (aborts the request). This prevents one user from releasing another user's name.
+`release` gives a claim back so the key becomes available again. Only the **current owner** may release: you pass both the key and the owner value, and if that value is not the current owner, `release` changes nothing and returns `false`. It **traps** (aborts the request) only when the store fails. This prevents one user from releasing another user's name.
 
 ```ts
-AppDb.usernames.release(new Username('alice'), new OwnerId('u_123'));
+const freed = AppDb.usernames.release(new Username('alice'), new OwnerId('u_123'));
 ```
 
 Release when a name is being changed or an account is deleted, so the name returns to the pool.
@@ -216,7 +216,7 @@ Because `claim` is idempotent for the same owner, a client that retries the whol
 
 - **Do not use `lookup` as the uniqueness check.** Its answer can be stale. Call `claim` and trust its `claimed` flag.
 - **Release on failure and on account deletion.** A claim you forget to release stays owned forever, quietly blocking that name.
-- **`release` traps for a non-owner.** Pass the correct owner value, or you abort the request. If you are not sure you own it, `lookup` first (for display) but expect `release` to enforce ownership regardless.
+- **Check what `release` returns.** `false` means the owner value you passed does not own the key, and nothing was released.
 - **The owner value is data you choose.** Store enough in it (a user id, say) to know who holds the claim, so you can display and release it later.
 
 ## Related

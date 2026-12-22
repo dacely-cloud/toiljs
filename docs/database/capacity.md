@@ -182,6 +182,10 @@ const released = TicketsDb.seats.cancel(new ShowKey('jazz-night'), id);
 You **cannot** cancel a confirmed sale (a sale is final). `cancel` returns `false`
 in that case.
 
+`confirm` and `cancel` also return `false` when the store could not answer. Read
+[`Db.lastError()`](./README.md#when-an-operation-fails) right after a `false`:
+`DbError.None` is a plain refusal, anything else is a failure worth retrying.
+
 ### `setTotal`
 
 Sets the ceiling: the total number of units. You call it to **seed** a new

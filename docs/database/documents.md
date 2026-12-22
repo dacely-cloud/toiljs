@@ -188,9 +188,14 @@ flowchart TD
 ```ts
 const ok = AppDb.users.create(new UserId(input.id), input);
 if (!ok) {
+  if (Db.lastError() != DbError.None) return Response.text('try again', 503);
   return Response.text('that id is taken', 409);
 }
 ```
+
+`create` and `enqueue` also return `false` when the store could not answer. Read
+[`Db.lastError()`](./README.md#when-an-operation-fails) right after a `false`: `DbError.None`
+is a plain refusal, anything else is the failure.
 
 **`patch` overwrites an existing record** and returns the value now stored. The record **must already exist**: `patch` on a missing key traps (aborts the request), so create it first. Despite the name, `patch` replaces the whole value; there is no field-level partial update, so read the current value, change the fields you want, and patch the whole thing back:
 
