@@ -184,6 +184,7 @@
     "overrides": {
         "css-what": "^8.1.0",
         "elliptic": "file:./stubs/elliptic",
+        "parse5": "^8.1.1",
         "readdir-glob@3.0.0": {
             "minimatch": "^11.0.9"
         }
