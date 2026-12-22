@@ -28,6 +28,7 @@ import type { EmailBackendConfig } from 'toiljs/shared';
 
 import type { ResolvedDaemonConfig } from './daemon/host.js';
 import { startDaemonWorker, type RunningDaemonWorker } from './daemon/runtime.js';
+import { enforceAuthSecrets, requireAuthSecrets } from './config/auth-secrets.js';
 import { configureDbPersistence } from './db/index.js';
 import { EmailVisibility, initEmailService, setEmailVisibility } from './email/index.js';
 import { ClientAddress, trustedProxies } from './http/client-address.js';
@@ -684,6 +685,8 @@ async function startThreadedBuiltServer(
  * 4. SPA fallback to `index.html`.
  */
 export async function startBuiltServer(options: BuiltServerOptions): Promise<RunningBuiltServer> {
+    requireAuthSecrets([options.wasmFile, options.coldWasmFile]);
+    enforceAuthSecrets(true);
     const threads = resolveThreadCount(options.threads);
     if (threads <= 1) return startBuiltServerSingle(options);
     return startThreadedBuiltServer(options, threads);

@@ -128,7 +128,10 @@ knob lands you can raise them server-side with **no client change**.
 - [ ] `TOIL_AUTH_DOMAIN` set if you serve multiple hostnames (stable `ToilUserId`).
 - [ ] (Recommended) Argon2id params reviewed for your threat model.
 
-The CLI doctor warns when `server.auth` is on and the secrets are missing, run it before you ship.
+`toiljs start` refuses to start when the built server uses auth and one of these secrets is missing, is a
+published development value, or (for `AUTH_KEM_SK`) is not a valid key. This also applies when your code
+overrides a secret with a `set*()` call. Rerun `toiljs generate auth` to fill in what is missing without
+changing existing keys. The CLI doctor warns about missing secrets earlier, run it before you ship.
 
 ## Restrict built-in auth routes
 

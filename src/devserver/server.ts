@@ -41,6 +41,7 @@ import {
     runtimeServerOptions,
     sendSsr,
 } from './http/runtime.js';
+import { enforceAuthSecrets } from './config/auth-secrets.js';
 import { ClientAddress, trustedProxies } from './http/client-address.js';
 import { WasmServerModule } from './runtime/module.js';
 import { StreamRouter } from './stream/router.js';
@@ -129,6 +130,7 @@ export async function startDevServer(options: DevServerOptions): Promise<Running
     // (TOIL_EMAIL_*). Configured -> real sends; otherwise the import stays a
     // log-only mock. A partial-but-invalid config logs why it stayed off.
     setEmailVisibility(EmailVisibility.Console);
+    enforceAuthSecrets(false);
     const emailInit = initEmailService(root, options.email);
     if (emailInit.service !== null) {
         process.stdout.write(pc.dim(`  ✉ email enabled: ${emailInit.note}`) + '\n');

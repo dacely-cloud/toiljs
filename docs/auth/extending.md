@@ -164,7 +164,7 @@ class TwoFactorApi {
 
 `TwoFactor` gives integrity + expiry but not single-use (a code re-verifies within its TTL); keep the TTL
 short. For a branded email, use `TwoFactor.issue(...)` (returns the code without sending) + your own
-`Emails.*` template. Call `TwoFactor.setSecret(...)` once at startup in production.
+`Emails.*` template. Set `AUTH_TWOFACTOR_SECRET` in `.env.secrets` (or call `TwoFactor.setSecret(...)` at startup) in production.
 
 ## The `AuthService` primitive reference
 

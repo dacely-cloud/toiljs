@@ -219,7 +219,7 @@ The three entry points:
 - **`issue(recipient, purpose, ttlSecs, digits)`** returns `{ code, token }` **without** sending, so you can email `code` yourself with a branded `EmailTemplate` or `Emails.*` message.
 - **`verify(token, recipient, code)`** returns `true` only for a code issued for that recipient that has not expired.
 
-One-time setup: call **`TwoFactor.setSecret(secret)`** once at startup in `main.ts`. This is the HMAC key that signs the tokens. It must be identical on every edge instance and must never end up in a client bundle. (It is separate from your email provider key.)
+One-time setup: set **`AUTH_TWOFACTOR_SECRET`** in `.env.secrets` (32 random bytes as hex), or call **`TwoFactor.setSecret(secret)`** once at startup in `main.ts`. Without either, `toiljs dev` uses a published placeholder and `toiljs start` fails the request. This is the HMAC key that signs the tokens. It must be identical on every edge instance and must never end up in a client bundle. (It is separate from your email provider key.)
 
 > **Important limitation: not single-use.** `TwoFactor` gives you integrity and expiry, but because it stores no state, a valid code verifies **repeatedly** until its TTL runs out. Keep the TTL short. If you need true single-use, record a per-recipient "last verified at" (in your database or the edge store) and reject any code at or before it.
 

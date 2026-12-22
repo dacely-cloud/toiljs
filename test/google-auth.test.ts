@@ -10,6 +10,7 @@ import { WasmServerModule } from '../src/devserver/runtime/module.js';
 import { prepareGoogleKeys, verifyGoogleToken } from '../src/devserver/runtime/google.js';
 import { installDevBlobEnvironment } from '../src/devserver/config/env.js';
 import { __resetDbForTests, devDb } from '../src/devserver/db/index.js';
+import { enforceAuthSecrets } from '../src/devserver/config/auth-secrets.js';
 import { __resetRatelimitForTests } from '../src/devserver/config/ratelimit.js';
 import { clearEnvCache } from '../src/devserver/config/dotenv.js';
 import { Auth, TwoFactorRequiredError } from '../src/client/auth.js';
@@ -188,6 +189,7 @@ beforeEach(() => {
     });
 });
 afterEach(() => {
+    enforceAuthSecrets(false);
     restoreEnvironment();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -368,6 +370,15 @@ describe('Google and authenticator through the compiled controller', () => {
         await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
         const port = (probe.address() as { port: number }).port;
         await new Promise<void>((resolve) => probe.close(() => resolve()));
+        restoreEnvironment();
+        restoreEnvironment = installDevBlobEnvironment({
+            vars: new Map([['AUTH_GOOGLE_CLIENT_ID', 'test-client']]),
+            secrets: new Map([
+                ['AUTH_SESSION_SECRET', 'a'.repeat(64)],
+                ['AUTH_OPRF_SEED', 'b'.repeat(64)],
+                ['AUTH_KEM_SK', 'c'.repeat(4800)],
+            ]),
+        });
         const server = await startBuiltServer({
             root,
             staticRoot: join(root, 'public'),

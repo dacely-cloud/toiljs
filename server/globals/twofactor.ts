@@ -32,14 +32,24 @@ import { DataWriter, DataReader } from 'data';
 
 import { base64UrlEncode, base64UrlDecode, Time } from 'toiljs/server/runtime';
 
-// HMAC key for the verification tokens. The SAME secret must be configured on
-// every edge instance and kept out of any client bundle. The default is a loud
-// DEV placeholder; a real deployment calls `TwoFactor.setSecret(...)` at startup
-// (a build-time constant is consistent across instances).
-// TODO(secret): move to a per-deployment host-config secret.
-let __twofaSecret: Uint8Array = Uint8Array.wrap(
-    String.UTF8.encode('toil-dev-insecure-2fa-secret-CHANGE-ME'),
-);
+// HMAC key for the verification tokens: `TwoFactor.setSecret(...)`, else the
+// `AUTH_TWOFACTOR_SECRET` secret, else a DEV placeholder that a production host
+// refuses. It must be the same on every instance and stay out of client bundles.
+let __twofaSecret: Uint8Array | null = null;
+
+function twofaSecret(): Uint8Array {
+    let secret = __twofaSecret;
+    if (secret == null) {
+        const configured = Environment.getSecure('AUTH_TWOFACTOR_SECRET');
+        secret = Uint8Array.wrap(
+            String.UTF8.encode(
+                configured != null ? configured : 'toil-dev-insecure-2fa-secret-CHANGE-ME',
+            ),
+        );
+        __twofaSecret = secret;
+    }
+    return secret;
+}
 
 /** Token format version (first byte of both the token and the signed message). */
 const TWOFA_VERSION: u8 = 1;
@@ -56,12 +66,12 @@ function importHmac(key: Uint8Array): CryptoKey {
 
 /** HMAC-SHA256 over `msg` with the configured secret. */
 function hmac(msg: Uint8Array): Uint8Array {
-    return crypto.subtle.sign(new HmacParams(), importHmac(__twofaSecret), msg);
+    return crypto.subtle.sign(new HmacParams(), importHmac(twofaSecret()), msg);
 }
 
 /** Constant-time HMAC verify (the host's `crypto.verify` compares in constant time). */
 function hmacVerify(mac: Uint8Array, msg: Uint8Array): bool {
-    return crypto.subtle.verify(new HmacParams(), importHmac(__twofaSecret), mac, msg);
+    return crypto.subtle.verify(new HmacParams(), importHmac(twofaSecret()), mac, msg);
 }
 
 /**
