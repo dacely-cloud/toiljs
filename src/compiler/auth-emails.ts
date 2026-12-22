@@ -82,10 +82,13 @@ const SPECS: Record<AuthName, AuthEmailSpec> = {
         purpose: 'verify',
         subjectFromArg: false,
         defaultSubject: 'Confirm your account',
-        defaultText: 'Confirm your account by opening this link:\n{{link}}\n',
+        defaultText:
+            'Confirm your account by opening this link:\n{{link}}\n' +
+            'If you did not sign up, ignore this email and do not open the link.\n',
         defaultHtml:
             '<p>Confirm your account by clicking the link below:</p>' +
             '<p><a href="{{link}}">Confirm my account</a></p>' +
+            '<p>If you did not sign up, ignore this email and do not open the link.</p>' +
             '<p>Or paste this into your browser:<br>{{link}}</p>',
     },
     AuthReset: {

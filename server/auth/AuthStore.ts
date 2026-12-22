@@ -89,6 +89,10 @@ export class AuthAccount {
     googleSubject: string = '';
     googleIssuedAt: u64 = 0;
     googleNonces: string[] = new Array<string>();
+    // Append-only: set when registration required a confirmed email. Until the email
+    // is confirmed the account cannot sign in, and after this time it no longer keeps
+    // its username or email from anyone else. 0 = registered without that condition.
+    confirmBy: u64 = 0;
 }
 
 @data

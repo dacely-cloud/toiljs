@@ -492,6 +492,18 @@ describe('Google and authenticator through the compiled controller', () => {
         } finally { restore(); }
     });
 
+    it('gives a vouched-for address to its Google owner over an unconfirmed registration only', async () => {
+        const restore = installDevBlobEnvironment({
+            vars: new Map([['AUTH_GOOGLE_CLIENT_ID', 'test-client'], ['AUTH_REQUIRE_EMAIL_CONFIRMATION', 'true']]),
+            secrets: new Map([['AUTH_SESSION_SECRET', 'a'.repeat(64)]]),
+        });
+        try {
+            await Auth.register('squatter', 'Strong-password-A1', 'person@gmail.com');
+            const start = await Auth.googleLoginStart();
+            await Auth.loginWithGoogle(jwt(start.nonce, { email: 'person@gmail.com' }));
+            expect((await dispatch('/auth/me', undefined, 'GET')).status).toBe(200);
+        } finally { restore(); }
+    });
     it('isolates factor policies when tenants configure the same stable identity domain', async () => {
         const restore = installDevBlobEnvironment({
             vars: new Map([['AUTH_GOOGLE_CLIENT_ID', 'test-client']]),

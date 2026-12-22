@@ -106,6 +106,8 @@ Two plain env vars (tenant-readable, like `PUBLIC_BASE_URL`) control the built-i
 | `AUTH_EMAIL_CONFIRMATION` | Registration emails a one-time confirm link (`/confirm#token=…`) and stores the account **unconfirmed**. Login is **not** blocked: the user can sign in, and you nudge them to verify. Use this for "verify at signup, but let people in". |
 | `AUTH_REQUIRE_EMAIL_CONFIRMATION` | The stricter form: does everything above AND **refuses login** until the email is confirmed (a distinguishable status the client surfaces as `EmailNotConfirmedError`, so the UI can prompt "confirm your email / resend"). Implies `AUTH_EMAIL_CONFIRMATION`. On the managed edge this is force-set from the per-domain Dacely setting. |
 
+When confirmation is required, an account that is not confirmed within 24 hours stops reserving its username and email: the next registration that asks for either one replaces it. A Google sign-in whose address Google vouches for takes the email over at once. Confirmed accounts, and accounts registered while confirmation was not required, are never replaced.
+
 With neither set, accounts are auto-confirmed at registration and no confirm email is sent. The one-time link is delivered by email; in `toiljs dev` it is drawn in the console (no mailer needed). Both use the standard non-enumerating responses (a generic 200 that never reveals whether an address exists).
 
 ## Argon2id strength (known limitation)

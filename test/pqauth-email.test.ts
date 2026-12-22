@@ -35,6 +35,7 @@ import {
     InvalidUsernameError,
     isValidEmail,
     TwoFactorRequiredError,
+    UsernameTakenError,
     WeakPasswordError,
 } from '../src/client/auth.js';
 import { DataReader, DataWriter } from '../src/io/codec.js';
@@ -247,7 +248,7 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
     it('deletes accounts stored before incarnation fields were added', async () => {
         await Auth.register('legacydelete', 'original-password-A1', 'legacydelete@example.com');
         await login('legacydelete', 'original-password-A1');
-        // The appended Google fields add 16 bytes for password accounts.
+        // The appended Google fields and confirmBy add 24 bytes for password accounts.
         // The prior AuthAccount codec ended after toilUserId; EmailOwner ended
         // after username. Keep those exact stored bytes, rather than re-encoding
         // the values with new default fields before a conditional comparison.
@@ -256,7 +257,7 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         const emailEntry = [...store.entries()].find(([key]) => key.startsWith('AuthDb/emails\0'))!;
         expect(accountEntry).toBeDefined();
         expect(emailEntry).toBeDefined();
-        store.set(accountEntry[0], accountEntry[1].subarray(0, accountEntry[1].length - 55));
+        store.set(accountEntry[0], accountEntry[1].subarray(0, accountEntry[1].length - 63));
         store.set(emailEntry[0], emailEntry[1].subarray(0, emailEntry[1].length - 36));
         await Auth.deleteAccount();
         __resetRatelimitForTests();
@@ -268,7 +269,7 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         await Auth.register('legacyuid', 'original-password-A1', 'legacyuid@example.com');
         const store = (devDb as unknown as { store: Map<string, Buffer> }).store;
         const old = [...store.entries()].find(([key]) => key.startsWith('AuthDb/accounts\0'))!;
-        store.set(old[0], old[1].subarray(0, old[1].length - 91)); // before toilUserId and incarnation fields
+        store.set(old[0], old[1].subarray(0, old[1].length - 99)); // before toilUserId and incarnation fields
         await login('legacyuid', 'original-password-A1');
         await Auth.requestPasswordReset('legacyuid@example.com');
         await Auth.resetPassword(tokenFromEmail('reset', 'legacyuid@example.com'), 'replacement-password-A1');
@@ -283,14 +284,14 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         await login('legacyreplay', 'original-password-A1');
         const store = (devDb as unknown as { store: Map<string, Buffer> }).store;
         const old = [...store.entries()].find(([key]) => key.startsWith('AuthDb/accounts\0'))!;
-        const oldBytes = Buffer.from(old[1].subarray(0, old[1].length - 55));
+        const oldBytes = Buffer.from(old[1].subarray(0, old[1].length - 63));
         store.set(old[0], oldBytes);
         await Auth.requestPasswordReset('legacyreplay@example.com');
         await Auth.resetPassword(tokenFromEmail('reset', 'legacyreplay@example.com'), 'replacement-password-A1');
         // Model a reset performed by the previous codec, before it persisted an
         // account incarnation: publicKey changed, the original stable ID remained.
         const reset = store.get(old[0])!;
-        store.set(old[0], reset.subarray(0, reset.length - 55));
+        store.set(old[0], reset.subarray(0, reset.length - 63));
         __resetRatelimitForTests();
         await login('legacyreplay', 'replacement-password-A1');
         await Auth.deleteAccount();
@@ -486,6 +487,78 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         },
         60_000,
     );
+
+    describe('unconfirmed registrations', () => {
+        const DAY = 86_400_000;
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+        /** Moves the clock; every limiter window restarts so only the reservation is under test. */
+        const wait = (ms: number): void => {
+            const now = Date.now() + ms;
+            vi.spyOn(Date, 'now').mockReturnValue(now);
+            __resetRatelimitForTests();
+        };
+
+        it('stop blocking the username and the email after the confirmation time', async () => {
+            setConfirmation(true);
+            await Auth.register('squatter', 'squatter-pw-strongA1', 'owner@x.com');
+            const stale = tokenFromEmail('confirm', 'owner@x.com');
+            await expect(
+                Auth.register('squatter', 'owner-pw-strongA1', 'other@x.com'),
+            ).rejects.toBeInstanceOf(UsernameTakenError);
+
+            wait(DAY + 1000);
+            await Auth.register('owner', 'owner-pw-strongA1', 'owner@x.com');
+            await expect(Auth.confirmEmail(stale)).rejects.toThrow();
+            await Auth.confirmEmail(tokenFromEmail('confirm', 'owner@x.com'));
+            await login('owner', 'owner-pw-strongA1');
+            await expect(login('squatter', 'squatter-pw-strongA1')).rejects.toThrow(/login failed|request failed/);
+            __resetRatelimitForTests();
+            await Auth.register('squatter', 'third-pw-strongA1', 'third@x.com');
+        }, 60_000);
+
+        it('can still be confirmed late while nobody else asked for the address', async () => {
+            setConfirmation(true);
+            await Auth.register('late', 'late-pw-strongA1', 'late@x.com');
+            wait(3 * DAY);
+            await expect(login('late', 'late-pw-strongA1')).rejects.toBeInstanceOf(EmailNotConfirmedError);
+            await Auth.resendConfirmation('late@x.com');
+            await Auth.confirmEmail(tokenFromEmail('confirm', 'late@x.com'));
+            await login('late', 'late-pw-strongA1');
+        }, 60_000);
+
+        it('never replace a confirmed account or one registered without the requirement', async () => {
+            await Auth.register('plain', 'plain-pw-strongA1', 'plain@x.com');
+            setEmailConfirmation(true);
+            await Auth.register('nudged', 'nudged-pw-strongA1', 'nudged@x.com');
+            setConfirmation(true);
+            await Auth.register('confirmed', 'confirmed-pw-strongA1', 'confirmed@x.com');
+            await Auth.confirmEmail(tokenFromEmail('confirm', 'confirmed@x.com'));
+            wait(400 * DAY);
+            for (const name of ['plain', 'nudged', 'confirmed']) {
+                __resetRatelimitForTests();
+                await expect(
+                    Auth.register(name, 'thief-pw-strongA1', `${name}-thief@x.com`),
+                ).rejects.toBeInstanceOf(UsernameTakenError);
+                await Auth.register(`${name}-thief`, 'thief-pw-strongA1', `${name}@x.com`).catch(
+                    (error: unknown) => expect(error).toBeInstanceOf(EmailInUseError),
+                );
+            }
+            setConfirmation(false);
+            for (const name of ['plain', 'nudged', 'confirmed']) {
+                __resetRatelimitForTests();
+                await login(name, `${name}-pw-strongA1`);
+            }
+        }, 90_000);
+
+        it('cannot sign in after the requirement is switched off', async () => {
+            setConfirmation(true);
+            await Auth.register('waiting', 'waiting-pw-strongA1', 'waiting@x.com');
+            setConfirmation(false);
+            await expect(login('waiting', 'waiting-pw-strongA1')).rejects.toBeInstanceOf(EmailNotConfirmedError);
+        }, 60_000);
+    });
 
     it(
         'duplicate email is rejected at registration (distinct "email already in use")',

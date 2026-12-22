@@ -216,12 +216,16 @@ function requireConfirmation(): bool {
     return envTruthy('AUTH_REQUIRE_EMAIL_CONFIRMATION');
 }
 
-/**
- * The absolute origin the emailed confirm/reset links point at. Prefer the
- * tenant-set `PUBLIC_BASE_URL` (e.g. `https://app.example.com`); fall back to the
- * request `Host` (assumed https, since auth cookies are `__Host-`/`Secure`), then
- * localhost for dev. Trailing slash trimmed.
- */
+/** Whether this account must confirm its email before it can sign in. */
+function awaitsConfirmation(acct: AuthAccount): bool {
+    return !acct.emailConfirmed && (acct.confirmBy != 0 || requireConfirmation());
+}
+
+/** Whether the username and email of a never-confirmed account are free again. */
+function reservationExpired(acct: AuthAccount): bool {
+    return !acct.emailConfirmed && acct.confirmBy != 0 && nowSecs() >= acct.confirmBy;
+}
+
 /**
  * A request Host header is safe to use as an emailed-link authority ONLY if it is
  * a bare host[:port] with no userinfo/path/whitespace. The edge routes on a
@@ -463,6 +467,7 @@ class Auth {
             acct = new AuthAccount();
             acct.username = username; acct.accountId = randomBytes(32); acct.registering = true;
             acct.email = claims.email; acct.emailConfirmed = claims.emailAuthoritative; acct.googleSubject = claims.sub;
+            if (requireConfirmation()) acct.confirmBy = nowSecs() + CONFIRM_TTL_SECS;
             acct.toilUserId = ToilUserId.derive(crypto.sha256Text('google:' + claims.sub), username, authDomain(ctx)).toBytes();
             if (!AuthDb.accounts.compareExchange(key, null, acct)) return fail();
             observed = new DocumentSnapshot<AuthAccount>(acct, acct.encode());
@@ -486,7 +491,7 @@ class Auth {
         acct.googleIssuedAt = claims.issuedAt; acct.googleNonces.push(claims.nonce);
         if (claims.emailAuthoritative && claims.email == acct.email) acct.emailConfirmed = true;
         if (!AuthDb.accounts.compareExchangeSnapshot(key, observed, acct)) return fail();
-        if (requireConfirmation() && !acct.emailConfirmed) {
+        if (awaitsConfirmation(acct)) {
             if (finishingRegistration) this.issueConfirmation(h, ctx, username, acct.email, acct);
             const response = Response.bytes(new DataWriter().writeU8(ST_UNCONFIRMED).toBytes());
             response.setCookie(GoogleIdentity.cookie(ctx, '', 0));
@@ -589,6 +594,10 @@ class Auth {
             abandoned = new DocumentSnapshot<AuthAccount>(abandoned.value, abandoned.value.encode());
         }
         if (abandoned != null && abandoned.value.deleting) this.finishDeletion(ctx, accountKey, abandoned);
+        else if (abandoned != null && reservationExpired(abandoned.value)) {
+            this.releaseReservation(accountKey, abandoned);
+            abandoned = null;
+        }
         let a: AuthAccount;
         let registering: DocumentSnapshot<AuthAccount>;
         if (abandoned != null && abandoned.value.registering && abandoned.value.email == email &&
@@ -604,6 +613,7 @@ class Auth {
             a.username = username;
             a.email = email;
             a.emailConfirmed = !mustConfirm;
+            if (requireConfirmation()) a.confirmBy = nowSecs() + CONFIRM_TTL_SECS;
             a.salt = deriveSalt(h, username);
             a.publicKey = pk;
             a.memKiB = MEM_KIB;
@@ -776,7 +786,7 @@ class Auth {
         //     domain requires a confirmed email. Distinguishable status so the
         //     client can prompt "confirm your email / resend". Checked AFTER the
         //     signature so it is not an oracle for unconfirmed-account existence.
-        if (requireConfirmation() && !acct.emailConfirmed) {
+        if (awaitsConfirmation(acct)) {
             return Response.bytes(new DataWriter().writeU8(ST_UNCONFIRMED).toBytes());
         }
 
@@ -1008,10 +1018,27 @@ class Auth {
             const ownerMatches = reserved.value.accountId.length == 0
                 ? prior.value.accountId.length == 0 || prior.value.legacyFactors
                 : ctEqual(reserved.value.accountId, this.incarnation(prior.value));
-            if (ownerMatches) return false;
+            if (ownerMatches) {
+                // An email nobody confirmed proves nothing. It gives way once its time is
+                // up, and at once to an identity whose provider vouches for the address.
+                const proven = acct.googleSubject.length != 0 && acct.emailConfirmed;
+                if (!reservationExpired(prior.value) &&
+                    !(proven && prior.value.confirmBy != 0 && !prior.value.emailConfirmed)) return false;
+                this.releaseReservation(new Username(key.host, prior.value.username), prior);
+                return AuthDb.emails.compareExchange(key, null, desired);
+            }
         }
         if (!AuthDb.emails.compareDeleteSnapshot(key, reserved)) return false;
         return AuthDb.emails.compareExchange(key, null, desired);
+    }
+
+    /** Remove an account that never confirmed its email, and so was never signed in to. */
+    private releaseReservation(key: Username, observed: DocumentSnapshot<AuthAccount>): void {
+        const acct = observed.value;
+        acct.deleting = true;
+        // Lost to a confirmation or another claimant: the caller then finds the name taken.
+        if (AuthDb.accounts.compareExchangeSnapshot(key, observed, acct))
+            AuthMaintenance.finishDeletion(key, new DocumentSnapshot<AuthAccount>(acct, acct.encode()), acct.toilUserId);
     }
 
     private account(key: Username): AuthAccount | null {
