@@ -156,7 +156,7 @@ function scaffold(
         oxlint: '^1.99.0',
         'oxlint-tsgolint': '^7.1.2000',
         prettier: '^3.10.3',
-        toilscript: '>=0.1.68',
+        toilscript: '>=0.1.69',
         typescript: '^7.1.2',
     };
     for (const dep of requiredPackages(features).sort()) {

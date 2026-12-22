@@ -458,7 +458,7 @@ export function checkWasmBuilt(exists: boolean): Check {
 // --- Typed RPC (@data / @remote / @service) -------------------------------------------------------
 
 /** Minimum supported toilscript, including structural JSON serializers and the current compiler. */
-export const RPC_TOILSCRIPT_MIN = '0.1.68';
+export const RPC_TOILSCRIPT_MIN = '0.1.69';
 
 /** Whether each piece of the typed-RPC wiring is in place (computed in `doctor.ts`). */
 export interface RpcFacts {
