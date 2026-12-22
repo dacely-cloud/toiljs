@@ -128,6 +128,7 @@ const TWOFA_VERIFY_RL_ROUTE: i32 = 2147483001;
 const TWOFA_SETUP_RL_ROUTE: i32 = 2147483002;
 const TOTP_ACCOUNT_RL_ROUTE: i32 = 2147483003;
 const EMAIL_EXISTS_RL_ROUTE: i32 = 2147483004;
+const EMAIL_CODE_ACCOUNT_RL_ROUTE: i32 = 2147483005;
 // The host strategy tag for SlidingWindow (matches `RateLimit.SlidingWindow` and
 // what the @ratelimit decorator lowers to). Used as a raw int because `RateLimit`
 // is a type-only ambient enum with no runtime backing in a handler body.
@@ -1214,12 +1215,13 @@ class Auth {
         );
         if (rl != null) return rl;
 
-        if (ch.method == TWOFA_TOTP) {
-            // Bound guesses across every pending login, even when source IPs differ.
-            const accountLimit = RateLimitService.guardKeyed(TOTP_ACCOUNT_RL_ROUTE, TWOFA_RL_STRATEGY,
-                5, 60, h + '\x00' + base64UrlEncode(ch.accountId));
-            if (accountLimit != null) return accountLimit;
-        }
+        // Bound guesses across every pending login, even when source IPs differ. Only sign-ins
+        // that passed the password reach this, and nothing but this endpoint counts the email
+        // limit: existing sessions and a password reset, which ends the attack, stay available.
+        const accountLimit = RateLimitService.guardKeyed(
+            ch.method == TWOFA_TOTP ? TOTP_ACCOUNT_RL_ROUTE : EMAIL_CODE_ACCOUNT_RL_ROUTE, TWOFA_RL_STRATEGY,
+            5, 60, h + '\x00' + base64UrlEncode(ch.accountId));
+        if (accountLimit != null) return accountLimit;
         const step = ch.method == TWOFA_TOTP ? Authenticator.match(this.totpBinding(h, ch.accountId), ch.encryptedSecret, code) : 0;
         if (ch.method == TWOFA_TOTP ? step == 0 : !this.twoFaVerifyCode(h, ch.username, code, ch)) {
             // Wrong code: count the attempt; delete the challenge once the cap is

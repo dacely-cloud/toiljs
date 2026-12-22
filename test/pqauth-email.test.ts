@@ -635,6 +635,44 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         60_000,
     );
 
+    it('bounds email-code guesses per account across sign-ins and addresses, without locking the owner out', async () => {
+        await Auth.register('guess', 'guess-pw-strongA1', 'guess@x.com');
+        await login('guess', 'guess-pw-strongA1');
+        await Auth.setupTwoFactor(Auth.TwoFactorMethod.Email);
+        await Auth.confirmTwoFactorSetup(codeFromEmail('guess@x.com'));
+        const challenge = async (): Promise<string> => {
+            const error: unknown = await login('guess', 'guess-pw-strongA1').catch((e: unknown) => e);
+            if (!(error instanceof TwoFactorRequiredError)) throw new Error('expected a second factor');
+            return error.twoFaId;
+        };
+        __clearSentEmails();
+        await Auth.verifyTwoFactor(await challenge(), codeFromEmail('guess@x.com'));
+        const owner = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+        __resetRatelimitForTests();
+
+        const statuses: number[] = [];
+        for (let attempt = 0; attempt < 8; attempt += 2) {
+            const id = await challenge();
+            for (const ip of [attempt, attempt + 1])
+                statuses.push(
+                    mod.dispatch({
+                        method: 'POST',
+                        path: '/auth/2fa/verify',
+                        clientIp: `192.0.2.${String(ip)}`,
+                        headers: [['host', 'localhost:3000']],
+                        body: new DataWriter().writeBytes(hexToBytes(id)).writeString('nope').toBytes(),
+                    }).status,
+                );
+        }
+        expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429, 429]);
+
+        const me = mod.dispatch({ method: 'GET', path: '/auth/me', headers: [['host', 'localhost:3000'], ['cookie', owner]], body: new Uint8Array() });
+        expect(me.status).toBe(200);
+        __clearSentEmails();
+        await Auth.requestPasswordReset('guess@x.com');
+        await Auth.resetPassword(tokenFromEmail('reset', 'guess@x.com'), 'guess-pw-newerA1');
+    }, 60_000);
+
     it('abandoned sign-ins stay bounded, and a foreign id does not consume a pending one', async () => {
         const rows = (): string[] =>
             [...(devDb as unknown as { store: Map<string, Buffer> }).store.keys()].filter((key) =>
