@@ -35,7 +35,7 @@ function rendered(name: string, over: Partial<RenderedEmail>): RenderedEmail {
 }
 
 describe('AuthEmail module codegen', () => {
-    it('emits confirm/reset/twofa, each through the DETACHED send with its purpose', () => {
+    it('emits confirm/reset/exists/twofa, each through the DETACHED send with its purpose', () => {
         const src = moduleSource(defaultParts());
         expect(src).toContain('export namespace AuthEmail {');
         expect(src).toContain('export function confirm(to: string, link: string): void');
@@ -45,8 +45,10 @@ describe('AuthEmail module codegen', () => {
             'export function twofa(to: string, code: string, subject: string, action: string): void',
         );
         // Every send is detached (the anti-enumeration property), never the suspending send.
-        expect(src.match(/\.sendDetached\(/g)).toHaveLength(3);
+        expect(src.match(/\.sendDetached\(/g)).toHaveLength(4);
         expect(src).not.toContain('.send(to');
+        expect(src).toContain('export function exists(to: string, link: string): void');
+        expect(src).toContain('"exists"');
         expect(src).toContain('"verify"');
         expect(src).toContain('"reset"');
         expect(src).toContain('"2fa"');

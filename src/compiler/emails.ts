@@ -70,7 +70,7 @@ const REACT_INTERNAL = new Set([
  * bakes it into `_auth_emails.ts` in place of the default; here we just make sure
  * it does NOT also surface as an app-callable `Emails.*` template.
  */
-export const RESERVED_AUTH_EMAIL_NAMES = new Set(['AuthConfirm', 'AuthReset', 'Auth2fa']);
+export const RESERVED_AUTH_EMAIL_NAMES = new Set(['AuthConfirm', 'AuthReset', 'AuthExists', 'Auth2fa']);
 
 const TOKEN_RE = /\{\{\s*([A-Za-z_$][\w$]*)\s*\}\}/g;
 

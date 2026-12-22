@@ -499,7 +499,8 @@ export class UsernameTakenError extends AuthError {
     }
 }
 
-/** register: the email is already in use ({@link AuthErrorCode.EmailInUse}). */
+/** register: the email is already in use ({@link AuthErrorCode.EmailInUse}). Not thrown when the
+ *  site requires email confirmation: the owner of the address is emailed instead. */
 export class EmailInUseError extends AuthError {
     constructor() {
         super(AuthErrorCode.EmailInUse, 'That email is already in use.');

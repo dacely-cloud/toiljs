@@ -127,6 +127,7 @@ const TWOFA_DIGITS: i32 = 6; // digits in an emailed numeric code
 const TWOFA_VERIFY_RL_ROUTE: i32 = 2147483001;
 const TWOFA_SETUP_RL_ROUTE: i32 = 2147483002;
 const TOTP_ACCOUNT_RL_ROUTE: i32 = 2147483003;
+const EMAIL_EXISTS_RL_ROUTE: i32 = 2147483004;
 // The host strategy tag for SlidingWindow (matches `RateLimit.SlidingWindow` and
 // what the @ratelimit decorator lowers to). Used as a raw int because `RateLimit`
 // is a type-only ambient enum with no runtime backing in a handler body.
@@ -550,7 +551,8 @@ class Auth {
     }
 
     /** POST /auth/register/finish  body: str(username) str(email) bytes(pk) bytes(regProof)
-     *  resp: u8(status) -- 0 = ok, 1 = username taken, 2 = email in use. Verifies
+     *  resp: u8(status) -- 0 = ok, 1 = username taken, 2 = email in use (never sent
+     *  when confirmation is required; its owner is emailed instead). Verifies
      *  proof-of-possession before storing. When confirmation is required the
      *  account is stored UNCONFIRMED and emailed a confirm link; otherwise it is
      *  auto-confirmed. */
@@ -586,16 +588,16 @@ class Auth {
         const mustConfirm = sendConfirmationEmail();
         const accountKey = new Username(h, username);
         let abandoned = AuthDb.accounts.getCurrentSnapshot(accountKey);
-        if (abandoned != null && !abandoned.value.deleting && this.wasDeleted(h, abandoned.value)) {
-            // A stale account row may have arrived after its deletion. The
-            // permanent incarnation guard authorizes finishing its cleanup again.
+        if (abandoned != null && !abandoned.value.deleting &&
+            (reservationExpired(abandoned.value) || this.wasDeleted(h, abandoned.value))) {
+            // Nobody confirmed it in time, or a stale account row arrived after its deletion.
+            // The permanent incarnation guard authorizes finishing its cleanup again.
             abandoned.value.deleting = true;
             if (!AuthDb.accounts.compareExchangeSnapshot(accountKey, abandoned, abandoned.value)) return fail();
             abandoned = new DocumentSnapshot<AuthAccount>(abandoned.value, abandoned.value.encode());
         }
-        if (abandoned != null && abandoned.value.deleting) this.finishDeletion(ctx, accountKey, abandoned);
-        else if (abandoned != null && reservationExpired(abandoned.value)) {
-            this.releaseReservation(accountKey, abandoned);
+        if (abandoned != null && abandoned.value.deleting) {
+            this.finishDeletion(ctx, accountKey, abandoned);
             abandoned = null;
         }
         let a: AuthAccount;
@@ -625,17 +627,25 @@ class Auth {
             }
             registering = new DocumentSnapshot<AuthAccount>(a, a.encode());
         }
-        if (!this.reserveEmail(new EmailKey(h, email), a)) {
+        // Where the email must be confirmed, "check your inbox" is the whole answer: the
+        // address's owner learns of the attempt by email and the caller learns nothing.
+        // The account keeps only its username, gets no link, and expires unconfirmed.
+        const ownsEmail = this.reserveEmail(new EmailKey(h, email), a);
+        if (!ownsEmail && a.confirmBy == 0) {
             AuthDb.accounts.compareDeleteSnapshot(accountKey, registering);
             return Response.bytes(new DataWriter().writeU8(ST_EMAIL_TAKEN).toBytes());
         }
 
         SessionEpochs.activate(crypto.toHex(a.toilUserId), h);
         AuthMaintenance.index(h, a);
-        AuthService.__initializeRegistration(ToilUserId.fromBytes(a.toilUserId), username, email);
+        if (ownsEmail) AuthService.__initializeRegistration(ToilUserId.fromBytes(a.toilUserId), username, email);
         a.registering = false;
         if (!AuthDb.accounts.compareExchangeSnapshot(accountKey, registering, a)) return fail();
-        if (mustConfirm) {
+        if (!ownsEmail) {
+            // Once a day per address, so repeated attempts cannot flood its owner.
+            if (RateLimitService.guardKeyed(EMAIL_EXISTS_RL_ROUTE, TWOFA_RL_STRATEGY, 1, 86400, h + '\x00' + email) == null)
+                AuthEmail.exists(email, baseUrl(ctx));
+        } else if (mustConfirm) {
             this.issueConfirmation(h, ctx, username, email, a);
         }
         return Response.bytes(new DataWriter().writeU8(ST_OK).toBytes());
@@ -1024,21 +1034,15 @@ class Auth {
                 const proven = acct.googleSubject.length != 0 && acct.emailConfirmed;
                 if (!reservationExpired(prior.value) &&
                     !(proven && prior.value.confirmBy != 0 && !prior.value.emailConfirmed)) return false;
-                this.releaseReservation(new Username(key.host, prior.value.username), prior);
-                return AuthDb.emails.compareExchange(key, null, desired);
+                // It was never signed in to. Registering its username finishes the cleanup.
+                const released = prior.value;
+                released.deleting = true;
+                if (!AuthDb.accounts.compareExchangeSnapshot(new Username(key.host, released.username), prior, released))
+                    return false;
             }
         }
         if (!AuthDb.emails.compareDeleteSnapshot(key, reserved)) return false;
         return AuthDb.emails.compareExchange(key, null, desired);
-    }
-
-    /** Remove an account that never confirmed its email, and so was never signed in to. */
-    private releaseReservation(key: Username, observed: DocumentSnapshot<AuthAccount>): void {
-        const acct = observed.value;
-        acct.deleting = true;
-        // Lost to a confirmation or another claimant: the caller then finds the name taken.
-        if (AuthDb.accounts.compareExchangeSnapshot(key, observed, acct))
-            AuthMaintenance.finishDeletion(key, new DocumentSnapshot<AuthAccount>(acct, acct.encode()), acct.toilUserId);
     }
 
     private account(key: Username): AuthAccount | null {

@@ -19,7 +19,7 @@ beforeAll(() => {
     mkdirSync(join(root, 'lib'));
     writeFileSync(
         join(root, 'lib/emails.ts'),
-        'export namespace AuthEmail { export function confirm(a:string,b:string):void {} export function reset(a:string,b:string):void {} export function twofa(a:string,b:string,c:string,d:string):void {} }',
+        'export namespace AuthEmail { export function confirm(a:string,b:string):void {} export function reset(a:string,b:string):void {} export function exists(a:string,b:string):void {} export function twofa(a:string,b:string,c:string,d:string):void {} }',
     );
     writeFileSync(
         join(root, 'app.ts'),
@@ -119,4 +119,24 @@ it('initializes a registered identity before activation and resumes an interrupt
             serverKemPublicKey: SERVER_KEM_PUBLIC_KEY,
         }),
     ).toBeTruthy();
+}, 60000);
+it('initializes no second identity for an address in use, and replaces two expired ones within the database limits', async () => {
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_CONFIRMATION', 'true');
+    clearEnvCache();
+    const store = (devDb as unknown as { store: Map<string, Buffer> }).store;
+    const profiles = (): number =>
+        [...store.keys()].filter((key) => key.startsWith('Profiles/profiles\0')).length;
+    await Auth.register('first', 'original-password-A1', 'first@example.com');
+    await Auth.register('second', 'original-password-A1', 'second@example.com');
+    await Auth.register('probe', 'original-password-A1', 'first@example.com');
+    expect(profiles()).toBe(2);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_401_000);
+    __resetRatelimitForTests();
+    try {
+        await Auth.register('first', 'different-password-A1', 'second@example.com');
+        await Auth.register('probe', 'original-password-A1', 'first@example.com');
+    } finally {
+        now.mockRestore();
+    }
+    expect(profiles()).toBe(4);
 }, 60000);

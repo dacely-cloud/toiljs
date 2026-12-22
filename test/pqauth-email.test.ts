@@ -518,6 +518,46 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
             await Auth.register('squatter', 'third-pw-strongA1', 'third@x.com');
         }, 60_000);
 
+        it('do not reveal that an address already has an account, and tell its owner once', async () => {
+            await Auth.register('holder', 'holder-pw-strongA1', 'held@x.com');
+            setConfirmation(true);
+            __clearSentEmails();
+            await Auth.register('prober', 'prober-pw-strongA1', 'held@x.com');
+            await Auth.register('control', 'control-pw-strongA1', 'free@x.com');
+            const notices = () => __sentEmails.filter((mail) => mail.purpose === 'exists');
+            expect(notices().map((mail) => mail.to)).toEqual(['held@x.com']);
+            expect(JSON.stringify(notices())).not.toContain('prober');
+            expect(JSON.stringify(notices())).not.toContain('token=');
+
+            // Both new accounts now look the same from outside.
+            for (const name of ['prober', 'control']) {
+                await expect(login(name, `${name}-pw-strongA1`)).rejects.toBeInstanceOf(EmailNotConfirmedError);
+                await expect(
+                    Auth.register(name, 'again-pw-strongA1', 'again@x.com'),
+                ).rejects.toBeInstanceOf(UsernameTakenError);
+            }
+            // The probe never becomes able to confirm the address.
+            __resetRatelimitForTests();
+            await Auth.resendConfirmation('held@x.com');
+            expect(() => tokenFromEmail('confirm', 'held@x.com')).toThrow();
+
+            await login('holder', 'holder-pw-strongA1').catch((error: unknown) =>
+                expect(error).toBeInstanceOf(EmailNotConfirmedError),
+            );
+            wait(DAY + 1000);
+            await Auth.register('prober', 'new-pw-strongA1', 'new@x.com');
+            await Auth.register('control', 'new-pw-strongA1', 'new2@x.com');
+        }, 60_000);
+
+        it('repeated for one address email its owner once a day', async () => {
+            await Auth.register('holder', 'holder-pw-strongA1', 'held@x.com');
+            setConfirmation(true);
+            __clearSentEmails();
+            for (const name of ['p1', 'p2', 'p3', 'p4'])
+                await Auth.register(name, 'prober-pw-strongA1', 'held@x.com');
+            expect(__sentEmails).toHaveLength(1);
+        }, 60_000);
+
         it('can still be confirmed late while nobody else asked for the address', async () => {
             setConfirmation(true);
             await Auth.register('late', 'late-pw-strongA1', 'late@x.com');

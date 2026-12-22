@@ -1,13 +1,14 @@
 # Customizing the auth emails
 
-Built-in auth sends three transactional emails: the email-verification link, the password-reset link, and the two-factor code. Each ships with a plain, working default. You can replace any of them with your own branded template, and you never touch the auth code to do it.
+Built-in auth sends four transactional emails: the email-verification link, the password-reset link, the notice that an address already has an account, and the two-factor code. Each ships with a plain, working default. You can replace any of them with your own branded template, and you never touch the auth code to do it.
 
-## The three emails
+## The four emails
 
 | Email | When it sends | The value it gives your template |
 | --- | --- | --- |
 | Email verification | On register, when email confirmation is on | `link` (the confirm URL) |
 | Password reset | On `POST /auth/reset/request` | `link` (the reset URL) |
+| Account exists | On register with an address that already has an account, when confirmation is required (at most once a day per address) | `link` (the site's address) |
 | Two-factor code | On login or 2FA setup, for the email method | `code` (the numeric code) and `action` (the flow phrase) |
 
 The defaults are intentionally minimal so a fresh project sends real, correct mail with no setup. To match your brand, override them.
@@ -20,6 +21,7 @@ Drop a React template in your project's `emails/` folder with the reserved name 
 | --- | --- | --- |
 | `emails/auth-confirm.tsx` | Email verification | `link` |
 | `emails/auth-reset.tsx` | Password reset | `link` |
+| `emails/auth-exists.tsx` | Account exists | `link` |
 | `emails/auth-2fa.tsx` | Two-factor code | `code`, `action` |
 
 Each template is a default-exported React component. Read the one prop it is given, and it becomes a `{{token}}` hole the edge fills per send. Reading any other prop renders empty, so the build warns you.
@@ -51,7 +53,7 @@ The reset template works the same way with the `link` prop.
 
 ## The subject line
 
-For verification and reset, set the subject with `export const subject = '...'`. Leave it out and the default subject is used (`Confirm your account`, `Reset your password`).
+For verification and reset, set the subject with `export const subject = '...'`. Leave it out and the default subject is used (`Confirm your account`, `Reset your password`, `You already have an account`).
 
 The two-factor email is different. It serves three flows (signing in, enabling 2FA, and turning 2FA off), so besides the `code` it also gets an `action` prop: the framework fills it with the flow phrase, `sign in`, `enable two-factor authentication`, or `turn off two-factor authentication`. Write it into a sentence like "Enter this code to {action}." and the one template reads correctly for every flow. The subject is likewise set by the framework and stays contextual, so a `subject` export in this file is ignored.
 
@@ -71,7 +73,7 @@ export default function Auth2fa({ code, action }: { code: string; action: string
 
 ## What you can and cannot put in
 
-Each template is rendered once, at build time, into a static string of HTML with your styles inlined, and the prop becomes a fill hole. So a fixed layout and inline styles work, but per-send logic does not: a `{items.map(...)}` or a conditional runs at build, not per email. For these three messages that is all you need, one link or one code.
+Each template is rendered once, at build time, into a static string of HTML with your styles inlined, and the prop becomes a fill hole. So a fixed layout and inline styles work, but per-send logic does not: a `{items.map(...)}` or a conditional runs at build, not per email. For these messages that is all you need, one link or one code.
 
 The only values auth hands each template are the ones in the table above (`link`, or `code` plus `action` for 2FA). There is no user name, no app name, no expiry value. Write those into the template text directly.
 

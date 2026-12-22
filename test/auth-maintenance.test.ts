@@ -50,7 +50,7 @@ beforeAll(() => {
     mkdirSync(join(root, 'lib'));
     writeFileSync(
         join(root, 'lib/emails.ts'),
-        'export namespace AuthEmail { export function confirm(a:string,b:string):void {} export function reset(a:string,b:string):void {} export function twofa(a:string,b:string,c:string,d:string):void {} }',
+        'export namespace AuthEmail { export function confirm(a:string,b:string):void {} export function reset(a:string,b:string):void {} export function exists(a:string,b:string):void {} export function twofa(a:string,b:string,c:string,d:string):void {} }',
     );
     const common = ['AuthStore', 'AuthMaintenance', 'AuthStateDb', 'SessionEpochs'];
     compile(
