@@ -13,6 +13,7 @@
  * here, so there is no deploy skew to catch — only fail-safe envelopes (status
  * >= 500 or no slots) fall back to client rendering.
  */
+import { assertResponseHeader } from './http/response-header.js';
 
 /** One SSR route's spliceable template + its slot insertion points. */
 export interface DevSsrTemplate {
@@ -185,7 +186,7 @@ function replaceTitle(html: Uint8Array, title: string): Uint8Array {
 /**
  * Decode the guest envelope and splice it into `route`'s template. Returns null
  * to fall back to client rendering: a fail-safe envelope (status >= 500, e.g. no
- * renderer matched), no slots, or a decode error.
+ * renderer matched), no slots, or a decode error. Throws on a header that would split the response.
  */
 export function assembleSsr(route: SsrRoute, envelope: Uint8Array): SsrResult | null {
     const decoded = decodeValues(envelope);
@@ -204,5 +205,6 @@ export function assembleSsr(route: SsrRoute, envelope: Uint8Array): SsrResult | 
         html = replaceTitle(html, headers[ti][1]);
         headers = headers.filter((_, i) => i !== ti);
     }
+    for (const [name, value] of headers) assertResponseHeader(name, value);
     return { status: decoded.status, headers, html };
 }

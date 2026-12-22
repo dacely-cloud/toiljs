@@ -22,6 +22,7 @@
  * edge). The decoder bounds-checks every length field so a malformed guest
  * response can never read past the envelope.
  */
+import { assertResponseHeader } from './response-header.js';
 
 /** Method discriminant matching the on-wire envelope byte (part of the wasm ABI; do not reorder). */
 export const METHOD_CODES: Readonly<Record<string, number>> = {
@@ -112,7 +113,8 @@ export function encodeRequestEnvelope(req: EnvelopeRequest): Buffer {
 
 /**
  * Decode the response envelope the guest wrote at `bytes`. Throws on
- * truncation or a length field that overruns the envelope (a guest bug);
+ * truncation, a length field that overruns the envelope (a guest bug) or a header that
+ * would split the response;
  * the dispatcher converts that into a 500.
  */
 export function decodeResponseEnvelope(bytes: Uint8Array): EnvelopeResponse {
@@ -137,6 +139,7 @@ export function decodeResponseEnvelope(bytes: Uint8Array): EnvelopeResponse {
         const valLen = view.readUInt16LE(take(2));
         const name = view.toString('utf8', take(nameLen), cur);
         const value = view.toString('utf8', take(valLen), cur);
+        assertResponseHeader(name, value);
         headers.push([name, value]);
     }
 

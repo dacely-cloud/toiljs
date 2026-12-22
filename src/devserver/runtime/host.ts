@@ -25,6 +25,7 @@ import { buildImageImports, freshImageState, type ImageDevState } from '../image
 
 import { devEnvGet, devEnvGetSecure } from '../config/env.js';
 import { ratelimitCheck } from '../config/ratelimit.js';
+import { assertResponseHeader } from '../http/response-header.js';
 import { buildAnalyticsImports } from '../analytics/index.js';
 import { buildDatabaseImports, type DbDevState, freshDbState } from '../db/index.js';
 import {
@@ -44,9 +45,6 @@ const MAX_TOTAL_HEADERS_BYTES = 64 * 1024;
 const MAX_HEADER_NAME_LEN = 256;
 const MAX_HEADER_VALUE_LEN = 8192;
 const MAX_PATH_LEN = 4096;
-
-/** RFC 9110 tchar token, the only bytes allowed in a header name. */
-const TCHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /** A guest `abort()` (ToilScript assert/bounds-check failure), surfaced as a trap. */
 export class WasmAbortError extends Error {
@@ -357,8 +355,7 @@ export function buildHostImports(ref: MemoryRef, state: DispatchState): WebAssem
                     throw new Error('total response headers exceed 64 KiB');
                 const name = readBytes(ref, namePtr, nameLen).toString('utf8');
                 const value = readBytes(ref, valPtr, valLen).toString('utf8');
-                if (!TCHAR.test(name)) throw new Error(`invalid header name: ${name}`);
-                if (/[\r\n]/.test(value)) throw new Error('header value contains CR/LF');
+                assertResponseHeader(name, value);
                 state.headers.push([name, value]);
                 state.headerBytes += nameLen + valLen;
             },

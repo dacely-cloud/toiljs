@@ -28,6 +28,10 @@ class Handler extends ToilHandler {
       return Response.text(String.UTF8.decodeUnsafe(out.dataStart,length));
     }
     if(req.path=='/length')return Response.text(req.body.length.toString());
+    if(req.path=='/go'){
+      const next=String.UTF8.decodeUnsafe(req.body.dataStart,req.body.length);
+      const response=Response.empty(302); response.setHeader('location',next); return response;
+    }
     return Response.notFound();
   }
 }
@@ -160,5 +164,21 @@ describe('client address over HTTP', () => {
         expect(await ask(await serve(), '198.51.100.7')).toBe('127.0.0.1');
         const proxied = await serve({ trustedProxies: ['127.0.0.1'] });
         expect(await ask(proxied, '198.51.100.7, 203.0.113.9')).toBe('203.0.113.9');
+    });
+});
+
+describe('response headers', () => {
+    it('never lets a header value start another header or the body', async () => {
+        const server = await serve();
+        const go = (next: string): Promise<Response> =>
+            fetch(`http://127.0.0.1:${String(server.port)}/go`, { method: 'POST', body: next, redirect: 'manual' });
+        const safe = await go('/a?b=c');
+        expect([safe.status, safe.headers.get('location')]).toEqual([302, '/a?b=c']);
+        for (const next of ['/a\r\nset-cookie: evil=1\r\n\r\n<script>', '/a\nx: y', '/a\0']) {
+            const response = await go(next);
+            expect(response.status).toBe(500);
+            expect(response.headers.get('set-cookie')).toBeNull();
+            expect(await response.text()).toBe('internal error\n');
+        }
     });
 });
