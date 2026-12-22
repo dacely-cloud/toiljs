@@ -1,5 +1,6 @@
 import { buildBase64Imports } from './base64.js';
 import { googleVerifyImport } from './google.js';
+import { visitorKey } from '../http/client-address.js';
 import { sanitizeServerLog } from './logging.js';
 import { buildImageImports, freshImageState, type ImageDevState } from '../images/index.js';
 /**
@@ -427,7 +428,7 @@ export function buildHostImports(ref: MemoryRef, state: DispatchState): WebAssem
                 const identity =
                     keyLen > 0
                         ? readBytes(ref, keyPtr, keyLen).toString('utf8')
-                        : state.clientIp || '0';
+                        : visitorKey(state.clientIp) || '0';
                 const d = ratelimitCheck(routeId, strategy, limit, window, identity, Date.now());
                 return d.allowed ? 1 : -Math.max(1, d.retryAfterSecs);
             },

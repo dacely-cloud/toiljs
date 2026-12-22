@@ -156,7 +156,7 @@ Set the mode on the whole controller with `@rest({ stream: DataStream.Binary })`
 | `text` | `text(): string` | The raw request body decoded as UTF-8 text. |
 | `clientIp` | `clientIp(): string` | The connecting client's IP, or `""` if unavailable. |
 
-`clientIp()` is the real socket address the edge observed, not a forgeable header like `X-Forwarded-For`, so it is safe to key rate limits, geo lookups, or audit logs on it.
+`clientIp()` is the real socket address the edge observed, not a forgeable header like `X-Forwarded-For` (self-hosted behind a proxy, list it in [`server.trustedProxies`](../getting-started/deploy.md)), so it is safe to key rate limits, geo lookups, or audit logs on it.
 
 ## The `Request` object
 

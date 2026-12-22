@@ -41,6 +41,7 @@ import {
     runtimeServerOptions,
     sendSsr,
 } from './http/runtime.js';
+import { ClientAddress, trustedProxies } from './http/client-address.js';
 import { WasmServerModule } from './runtime/module.js';
 import { StreamRouter } from './stream/router.js';
 import { streamEmulationEnabled, wireStreams } from './stream/wire.js';
@@ -85,6 +86,8 @@ export interface DevServerOptions {
     readonly vite: ViteTarget;
     /** Max request body bytes. Default 8 MB. */
     readonly maxBodyLength?: number;
+    /** Reverse proxies whose `X-Forwarded-For` is believed. See `server.trustedProxies`. */
+    readonly trustedProxies?: readonly string[];
     /**
      * The `toil.config.ts` `server.email` section (non-secret). When set (and the
      * API key is in `.env.secrets`), `EmailService.send` really sends in dev;
@@ -133,6 +136,7 @@ export async function startDevServer(options: DevServerOptions): Promise<Running
         process.stdout.write(pc.yellow('  ! ') + pc.dim(`email off: ${emailInit.note}`) + '\n');
     }
 
+    const clients = new ClientAddress(trustedProxies(options.trustedProxies));
     const module = new WasmServerModule(options.wasmFile, options.logging ?? true);
 
     // Edge-SSR routes (extracted against the live dev shell at startup). When a
@@ -216,6 +220,7 @@ export async function startDevServer(options: DevServerOptions): Promise<Running
                 cacheHost: request.headers.host ?? 'dev',
                 serverHeader: 'toil-dev',
                 errorPrefix: '✗',
+                clients,
             });
             if (dispatch.handled) {
                 return;

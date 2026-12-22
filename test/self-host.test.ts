@@ -1,11 +1,12 @@
 /** `toiljs start` over real sockets: what an anonymous client can and cannot make it do. */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { startBackend } from '../src/backend/index.js';
 import {
@@ -14,6 +15,44 @@ import {
     startBuiltServer,
 } from '../src/devserver/production.js';
 import { __resetDbForTests } from '../src/devserver/db/index.js';
+
+/** A guest that reports what the host told it. */
+const APP = `
+import {Server,Request,Response,ToilHandler} from 'toiljs/server/runtime';
+@external('env','client_ip') declare function clientIp(out: usize, cap: i32): i32;
+class Handler extends ToilHandler {
+  handle(req:Request):Response {
+    if(req.path=='/ip'){
+      const out=new Uint8Array(64);
+      const length=clientIp(out.dataStart,64);
+      return Response.text(String.UTF8.decodeUnsafe(out.dataStart,length));
+    }
+    if(req.path=='/length')return Response.text(req.body.length.toString());
+    return Response.notFound();
+  }
+}
+Server.handler=():ToilHandler=>new Handler();
+export * from 'toiljs/server/runtime/exports';
+`;
+let guest: string;
+beforeAll(() => {
+    guest = fs.mkdtempSync(join(tmpdir(), 'toil-self-host-app-'));
+    fs.mkdirSync(join(guest, 'node_modules'));
+    fs.symlinkSync(resolve('.'), join(guest, 'node_modules/toiljs'));
+    fs.writeFileSync(join(guest, 'app.ts'), APP);
+    const compiled = spawnSync(
+        process.execPath,
+        [
+            resolve('node_modules/toilscript/bin/toilscript.js'),
+            ...['app.ts', '-o', 'app.wasm', '--runtime', 'stub', '--memoryBase', '65536'],
+        ],
+        { cwd: guest, encoding: 'utf8' },
+    );
+    expect(compiled.status, compiled.stdout + compiled.stderr).toBe(0);
+});
+afterAll(() => {
+    fs.rmSync(guest, { recursive: true, force: true });
+});
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -46,6 +85,7 @@ async function serve(options: Partial<BuiltServerOptions> = {}): Promise<Running
         staticRoot: join(root, 'client'),
         port: await freePort(),
         threads: 1,
+        wasmFile: join(guest, 'app.wasm'),
         ...options,
     });
     cleanups.push(() => server.close());
@@ -105,5 +145,20 @@ describe('live-update channel', () => {
         await settle();
         expect(bob.received.slice(1)).toEqual(['hello']);
         expect(alice.received.slice(1)).toEqual(['hello']);
+    });
+});
+
+describe('client address over HTTP', () => {
+    const ask = async (server: RunningBuiltServer, forwarded: string): Promise<string> => {
+        const response = await fetch(`http://127.0.0.1:${String(server.port)}/ip`, {
+            headers: { 'x-forwarded-for': forwarded },
+        });
+        return response.text();
+    };
+
+    it('ignores a forwarded address unless its proxy is configured', async () => {
+        expect(await ask(await serve(), '198.51.100.7')).toBe('127.0.0.1');
+        const proxied = await serve({ trustedProxies: ['127.0.0.1'] });
+        expect(await ask(proxied, '198.51.100.7, 203.0.113.9')).toBe('203.0.113.9');
     });
 });

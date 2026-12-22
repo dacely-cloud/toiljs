@@ -194,6 +194,14 @@ export interface ServerConfig {
      * Default `false`: the server can still broadcast to all clients.
      */
     readonly channelRelay?: boolean;
+    /**
+     * Reverse proxies in front of `toiljs start`: IP addresses or CIDR ranges, for example
+     * `['127.0.0.1', '::1']` for nginx or cloudflared on the same machine. Only a connection
+     * from one of them may name the visitor in `X-Forwarded-For`; `clientIp()` and the
+     * per-visitor rate limits otherwise use the socket peer. Default none.
+     * `TOILJS_TRUSTED_PROXIES` (comma separated) replaces the list.
+     */
+    readonly trustedProxies?: readonly string[];
 }
 
 /** Resolved daemon budgets; enabled stays optional to inherit nodeMode. */
@@ -266,6 +274,8 @@ export interface ResolvedToilConfig {
     readonly threads: number | 'auto';
     /** Whether channel clients can write to each other. */
     readonly channelRelay: boolean;
+    /** Proxies whose forwarded client address is believed. */
+    readonly trustedProxies: readonly string[];
     /** Absolute path to the framework client runtime (`toiljs/client`). */
     readonly runtimePath: string;
     readonly vite: InlineConfig;
@@ -373,6 +383,7 @@ export async function loadConfig(
         daemon: resolveDaemonConfig(user.server?.daemon),
         threads: resolveThreads(user.server?.threads),
         channelRelay: user.server?.channelRelay === true,
+        trustedProxies: user.server?.trustedProxies ?? [],
         runtimePath: resolveRuntimePath(),
         vite: client.vite ?? {},
     };

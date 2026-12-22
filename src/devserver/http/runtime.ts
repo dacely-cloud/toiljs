@@ -1,3 +1,4 @@
+import type { ClientAddress } from './client-address.js';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -199,12 +200,13 @@ export interface PreparedHttpResponse {
     readonly sendfile: string | null;
 }
 
-export async function toEnvelopeRequest(request: Request): Promise<EnvelopeRequest> {
+export async function toEnvelopeRequest(
+    request: Request,
+    clients: ClientAddress,
+): Promise<EnvelopeRequest> {
+    const clientIp = clients.read(request);
     const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
     const body = hasBody ? new Uint8Array(await request.buffer()) : new Uint8Array(0);
-    const xff = request.headers['x-forwarded-for'];
-    const clientIp =
-        typeof xff === 'string' && xff.length > 0 ? xff.split(',')[0].trim() : '127.0.0.1';
     return {
         method: request.method,
         path: request.url,
@@ -363,8 +365,9 @@ export async function dispatchWasmRequest(options: {
     readonly cacheHost: string;
     readonly serverHeader: string;
     readonly errorPrefix: string;
+    readonly clients: ClientAddress;
 }): Promise<WasmDispatchOutcome> {
-    const envelopeReq = await toEnvelopeRequest(options.request);
+    const envelopeReq = await toEnvelopeRequest(options.request, options.clients);
     const hasAuth =
         options.request.headers.cookie !== undefined ||
         options.request.headers.authorization !== undefined;

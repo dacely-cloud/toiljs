@@ -1157,6 +1157,7 @@ async function devLocked(opts: ToilCommandOptions): Promise<ViteDevServer> {
         logging: cfg.logging,
         vite: { host: '127.0.0.1', port: vitePort },
         email: cfg.email ?? undefined,
+        trustedProxies: cfg.trustedProxies,
         ssrTemplates,
     });
     server.httpServer?.once('close', () => {
@@ -1286,6 +1287,7 @@ export async function start(opts: ToilCommandOptions = {}): Promise<RunningBacke
         logging: cfg.logging,
         threads: opts.threads ?? cfg.threads,
         channelRelay: cfg.channelRelay,
+        trustedProxies: cfg.trustedProxies,
         port: cfg.port,
         // `cfg.host` already folds in the `--host` flag, `HOST` env, and `client.host`
         // config (CLI > env > config > 127.0.0.1); see loadConfig.

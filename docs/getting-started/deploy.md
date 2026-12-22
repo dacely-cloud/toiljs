@@ -71,6 +71,17 @@ npx toiljs start --host 0.0.0.0 --port 8080 --threads 4
 
 Then put a reverse proxy (nginx, Caddy) in front for TLS and a real hostname, pointing it at `http://127.0.0.1:8080`. Keep the process alive with your usual tool (systemd, pm2, a container restart policy).
 
+Tell toiljs which proxy to believe, or it counts all visitors as one:
+
+```ts
+// toil.config.ts
+export default defineConfig({
+    server: { trustedProxies: ['127.0.0.1', '::1'] },
+});
+```
+
+`clientIp()` and the per-visitor rate limits (including login) use the address the connection came from. Only a connection from a listed proxy may name the visitor in `X-Forwarded-For`, read from the right, where proxies append. For Cloudflare Tunnel, `cloudflared` runs on the same machine, so the list above is correct. When Cloudflare connects to your address directly, list [Cloudflare's published ranges](https://www.cloudflare.com/ips/) and block other sources in your firewall. The environment variable `TOILJS_TRUSTED_PROXIES` (comma separated) replaces the list.
+
 ### Self-host gotchas
 
 - **`start` needs a fresh build.** It serves `build/`, not your source. After any code change, run `toiljs build` again before restarting.

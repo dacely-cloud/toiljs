@@ -30,6 +30,7 @@ import type { ResolvedDaemonConfig } from './daemon/host.js';
 import { startDaemonWorker, type RunningDaemonWorker } from './daemon/runtime.js';
 import { configureDbPersistence } from './db/index.js';
 import { EmailVisibility, initEmailService, setEmailVisibility } from './email/index.js';
+import { ClientAddress, trustedProxies } from './http/client-address.js';
 import {
     assembleRouteSsr,
     dispatchEnvelopeRequest,
@@ -85,6 +86,9 @@ export interface BuiltServerOptions {
     readonly cors?: boolean;
     /** Max request body bytes. Default 8 MB. */
     readonly maxBodyLength?: number;
+    /** Reverse proxies whose `X-Forwarded-For` is believed. Default none: the client is the
+     * socket peer. `TOILJS_TRUSTED_PROXIES` (comma separated) replaces the list. */
+    readonly trustedProxies?: readonly string[];
     /** Optional self-host email config, secrets still come from env/.env.secrets. */
     readonly email?: EmailBackendConfig;
     /**
@@ -449,8 +453,12 @@ async function startBuiltHttpServer(
     };
 }
 
-async function toThreadedRequest(request: Request, id: number): Promise<ThreadedRequest> {
-    const envelopeReq = await toEnvelopeRequest(request);
+async function toThreadedRequest(
+    request: Request,
+    id: number,
+    clients: ClientAddress,
+): Promise<ThreadedRequest> {
+    const envelopeReq = await toEnvelopeRequest(request, clients);
     return {
         id,
         method: request.method,
@@ -458,17 +466,18 @@ async function toThreadedRequest(request: Request, id: number): Promise<Threaded
         path: request.path,
         headers: envelopeReq.headers,
         body: encodeBody(envelopeReq.body),
-        clientIp: envelopeReq.clientIp ?? '127.0.0.1',
+        clientIp: envelopeReq.clientIp ?? '',
     };
 }
 
 async function startBuiltServerSingle(options: BuiltServerOptions): Promise<RunningBuiltServer> {
     const paths = resolveBuiltServerPaths(options);
+    const clients = new ClientAddress(trustedProxies(options.trustedProxies));
     const runtime = createBuiltRuntime(options, paths);
     const daemon = startBuiltDaemon(options, paths);
     try {
         const server = await startBuiltHttpServer(options, paths, async (request, response) => {
-            const reply = await handleBuiltRuntimeRequest(runtime, await toThreadedRequest(request, 0));
+            const reply = await handleBuiltRuntimeRequest(runtime, await toThreadedRequest(request, 0, clients));
             return sendThreadedReply(response, reply);
         });
         return {
@@ -494,13 +503,14 @@ export async function startBuiltServerWorker(
     controller: BuiltServerWorkerController,
 ): Promise<RunningBuiltServer> {
     const paths = resolveBuiltServerPaths(options);
+    const clients = new ClientAddress(trustedProxies(options.trustedProxies));
     let nextRequestId = 1;
     return startBuiltHttpServer(
         { ...options, threads: 1 },
         paths,
         async (request, response) => {
             const reply = await controller.request(
-                await toThreadedRequest(request, nextRequestId++),
+                await toThreadedRequest(request, nextRequestId++, clients),
             );
             return sendThreadedReply(response, reply);
         },
