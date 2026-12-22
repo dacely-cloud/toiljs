@@ -40,7 +40,7 @@ describe('client address', () => {
 
     it('falls back to the peer for a malformed or excessive chain', () => {
         const clients = new ClientAddress(['127.0.0.1']);
-        for (const chain of ['nonsense', 'nonsense, 127.0.0.1', '', Array(33).fill('1.1.1.1').join(',')])
+        for (const chain of ['nonsense', 'nonsense, 127.0.0.1', '', Array(33).fill('1.1.1.1').join(','), ' '.repeat(4096) + '1.1.1.1'])
             expect(clients.read(from('127.0.0.1', chain))).toBe('127.0.0.1');
     });
 

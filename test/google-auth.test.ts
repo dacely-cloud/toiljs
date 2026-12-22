@@ -116,6 +116,12 @@ import { AuthStateDb, SessionUserKey, SessionEpoch } from 'toiljs/server/auth/Au
   AuthStateDb.epochHeads.upsert(new SessionUserKey(crypto.toHex(AuthService.getUser()!.toilUserId)),epoch);
   return Response.text('ok');
  }
+ @get('/two-factor-default') placeholder(ctx:RouteContext):Response { return Response.text(TwoFactor.issue('a@x.com','login').code); }
+ @get('/two-factor-own') own(ctx:RouteContext):Response {
+  TwoFactor.setSecret(Uint8Array.wrap(String.UTF8.encode('a key the application derives itself')));
+  const issued=TwoFactor.issue('a@x.com','login');
+  return Response.text(TwoFactor.verify(issued.token,'a@x.com',issued.code).toString());
+ }
  @get('/totp') vector(ctx:RouteContext):Response {
   const secret=Uint8Array.wrap(String.UTF8.encode('12345678901234567890'));
   return Response.text(Authenticator.code(secret,1));
@@ -363,6 +369,15 @@ describe('Google and authenticator through the compiled controller', () => {
         ).toEqual(first);
         await Auth.deleteAccount();
         expect((await dispatch('/auth/me', new Uint8Array(), 'GET')).status).toBe(401);
+    });
+
+    it('keeps an application-set two-factor key working in production without AUTH_TWOFACTOR_SECRET', async () => {
+        enforceAuthSecrets(true);
+        const own = await dispatch('/vectors/two-factor-own', undefined, 'GET');
+        expect(Buffer.from(own.body).toString()).toBe('true');
+        await expect(dispatch('/vectors/two-factor-default', undefined, 'GET')).rejects.toThrow(
+            'AUTH_TWOFACTOR_SECRET',
+        );
     });
 
     it('serves Google login and signed sessions through the production Node HTTP server', async () => {
