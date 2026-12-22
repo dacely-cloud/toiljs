@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [v0.0.144] - 2026-12-22
 
 Changes to check when upgrading:
 
