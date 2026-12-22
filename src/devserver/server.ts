@@ -42,7 +42,7 @@ import {
     sendSsr,
 } from './http/runtime.js';
 import { enforceAuthSecrets } from './config/auth-secrets.js';
-import { ClientAddress, trustedProxies } from './http/client-address.js';
+import { ClientAddress, isLoopback, trustedProxies } from './http/client-address.js';
 import { WasmServerModule } from './runtime/module.js';
 import { StreamRouter } from './stream/router.js';
 import { streamEmulationEnabled, wireStreams } from './stream/wire.js';
@@ -54,6 +54,9 @@ import { buildSsrRoutes, type DevSsrTemplate, pathnameOf } from './ssr.js';
  * offered to the server first (it answers or yields via the unhandled marker).
  */
 const VITE_PREFIXES = ['/@', '/node_modules/', '/__toil/'];
+
+/** Dev tools that open files, read source or spend AI credits: for this machine only, also with `--host`. */
+const LOCAL_TOOLS = /\/__toil\/(?:open|source|ai)/i;
 
 /** Options for {@link startDevServer}. */
 export interface DevServerOptions {
@@ -255,6 +258,11 @@ export async function startDevServer(options: DevServerOptions): Promise<Running
             }
         }
 
+        // Vite sees every request come from this process, so the peer is checked here.
+        if (LOCAL_TOOLS.test(request.url) && !isLoopback(request.ip)) {
+            response.status(403).send();
+            return;
+        }
         await proxyToVite(request, response, options.vite);
     });
 

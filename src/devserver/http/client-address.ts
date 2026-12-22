@@ -20,6 +20,12 @@ function canonicalAddress(text: string): string | null {
     return isIP(mapped) === 4 ? mapped : address;
 }
 
+/** Whether a socket peer is a program on this machine. */
+export function isLoopback(peer: string): boolean {
+    const address = canonicalAddress(peer);
+    return address === '::1' || address?.startsWith('127.') === true;
+}
+
 /**
  * The key a per-visitor limit counts under. One IPv6 customer owns at least a /64, so
  * counting single addresses would give one visitor 2^64 separate budgets.
