@@ -74,23 +74,22 @@ export class SessionEpochs {
         next.factorSecret = epoch.factorSecret;
         next.factorFence = epoch.factorFence; next.deleting = epoch.deleting;
         next.deletionGeneration = epoch.deletionGeneration;
+        next.credentialRevision = epoch.credentialRevision;
         return next;
     }
-    /** One unique claim commits the factor policy AND invalidates every earlier session. */
+    /** One unique claim commits the factor policy AND invalidates every earlier session.
+     *  It takes the generation right after the one that authorized the request, so a session
+     *  revoked meanwhile cannot change the factor. False if anything changed in between. */
     public static changeFactor(id: string, verified: SessionEpoch, host: string, name: string,
         expected: u64, method: u8, secret: Uint8Array): bool {
-        let epoch = SessionEpochs.read(id);
-        for (let attempt = 0; attempt < 3; attempt++) {
-            if (epoch.deleting || epoch.factorFence != verified.factorFence) return false;
-            if (epoch.factorHost == host && epoch.factorName == name && epoch.factorRevision != expected) return false;
-            if (expected == u64.MAX_VALUE) throw new Error('Factor revision exhausted');
-            const next = SessionEpochs.successor(epoch);
-            next.factorHost = host; next.factorName = name; next.factorMethod = method;
-            next.factorRevision = expected + 1; next.factorSecret = secret;
-            if (AuthStateDb.epochRevisions.claim(new SessionEpochKey('3:' + AuthRealm.current() + '\x00' + id, next.revision), next).claimed) return true;
-            epoch = SessionEpochs.read(id);
-        }
-        throw new Error('Factor change conflicted; retry');
+        if (verified.deleting) return false;
+        if (verified.factorHost == host && verified.factorName == name && verified.factorRevision != expected) return false;
+        if (expected == u64.MAX_VALUE) throw new Error('Factor revision exhausted');
+        const next = SessionEpochs.successor(verified);
+        next.factorHost = host; next.factorName = name; next.factorMethod = method;
+        next.factorRevision = expected + 1; next.factorSecret = secret;
+        next.credentialRevision++;
+        return AuthStateDb.epochRevisions.claim(new SessionEpochKey('3:' + AuthRealm.current() + '\x00' + id, next.revision), next).claimed;
     }
     /** Commit an empty factor policy before erasing history. A competing factor
      * claim either precedes this fence (and is erased) or observes the fence. */
@@ -104,6 +103,7 @@ export class SessionEpochs {
             next.revision = epoch.revision + 1;
             next.factorFence = epoch.factorFence + 1;
             next.deleting = true; next.deletionGeneration = epoch.revision;
+            next.credentialRevision = epoch.credentialRevision + 1;
             next.claimNonce = new Uint8Array(16); crypto.getRandomValues(next.claimNonce);
             if (!AuthStateDb.epochRevisions.claim(new SessionEpochKey('3:' + host + '\x00' + id, next.revision), next).claimed) continue;
             SessionEpochs.publishDeletion(id, host, next);
@@ -132,12 +132,14 @@ export class SessionEpochs {
         }
         throw new Error('Account activation conflicted; retry');
     }
-    /** The stable 32-byte user id as hex; no request or @user encoder needed. */
-    public static revokeId(id: string, host: string = AuthRealm.current()): void {
+    /** The stable 32-byte user id as hex; no request or @user encoder needed. Pass
+     *  `credentialChanged` when the sign-in secret changes, to end long-lived credentials too. */
+    public static revokeId(id: string, host: string = AuthRealm.current(), credentialChanged: bool = false): void {
         if (id.length != 64) throw new Error('Invalid session identity');
         for (let i: i32 = 0; i < 3; i++) {
             const epoch = SessionEpochs.read(id, host);
             const next = SessionEpochs.successor(epoch);
+            if (credentialChanged) next.credentialRevision++;
             if (!AuthStateDb.epochRevisions.claim(new SessionEpochKey('3:' + host + '\x00' + id, next.revision), next).claimed) continue;
             // The immutable claim is the revocation commit. A concurrent head
             // advance must not be undone by this request's delayed write.

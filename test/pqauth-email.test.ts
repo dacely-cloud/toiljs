@@ -634,6 +634,63 @@ describe.skipIf(!haveWasm)('built-in auth: email verification + password reset (
         60_000,
     );
 
+    it('password reset advances the credential revision and lets no older sign-in act in between', async () => {
+        const store = (devDb as unknown as { store: Map<string, Buffer> }).store;
+        const credentialRevision = (): bigint => {
+            const heads = [...store.entries()].filter(([key]) => key.startsWith('AuthStateDb/epochHeads\0'));
+            expect(heads).toHaveLength(1);
+            return heads[0][1].readBigUInt64LE(heads[0][1].length - 8);
+        };
+        await Auth.register('racer', 'old-pw-strongA1', 'racer@x.com');
+        await login('racer', 'old-pw-strongA1');
+        const old = new Map(jar);
+        const cookies = (from: ReadonlyMap<string, string>): [string, string][] => [
+            ['host', 'localhost:3000'],
+            ['cookie', [...from].map(([k, v]) => `${k}=${v}`).join('; ')],
+        ];
+        const me = (from: ReadonlyMap<string, string>): number =>
+            mod.dispatch({ method: 'GET', path: '/auth/me', headers: cookies(from), body: new Uint8Array() }).status;
+        expect(me(old)).toBe(200);
+        await Auth.requestPasswordReset('racer@x.com');
+        const token = tokenFromEmail('reset', 'racer@x.com');
+
+        const plain = globalThis.fetch;
+        let between: Map<string, string> | undefined;
+        let oldSession = 0;
+        globalThis.fetch = (async (input: string, init?: RequestInit): Promise<Response> => {
+            if (!input.endsWith('/reset/finish')) return plain(input, init);
+            const result = await mod.dispatchAsync(
+                { method: 'POST', path: input, headers: cookies(new Map()), body: new Uint8Array(init?.body as ArrayBuffer) },
+                {
+                    beforeDatabaseOperation: async (point) => {
+                        if (between !== undefined || point.collection !== 'AuthDb/accounts' || !point.operation.includes('compare')) return;
+                        between = new Map();
+                        oldSession = me(old);
+                        // The old password still works here; what it opens must not survive.
+                        jar.clear();
+                        await login('racer', 'old-pw-strongA1');
+                        between = new Map(jar);
+                    },
+                },
+            );
+            return new Response(new Uint8Array(result.body), { status: result.status });
+        }) as typeof fetch;
+        await Auth.resetPassword(token, 'new-pw-strongA1');
+        expect(oldSession).toBe(401);
+        expect(between?.size).toBeGreaterThan(0);
+        expect(me(between ?? old)).toBe(401);
+        expect(me(old)).toBe(401);
+        expect(credentialRevision()).toBeGreaterThan(0n);
+
+        const advanced = credentialRevision();
+        __resetRatelimitForTests();
+        await login('racer', 'new-pw-strongA1');
+        expect(me(jar)).toBe(200);
+        expect(mod.dispatch({ method: 'POST', path: '/auth/logout-all', headers: cookies(jar), body: new Uint8Array() }).status).toBe(200);
+        expect(me(jar)).toBe(401);
+        expect(credentialRevision()).toBe(advanced);
+    }, 60_000);
+
     it(
         'non-enumeration: reset/resend for an unknown email resolve and send NOTHING',
         async () => {

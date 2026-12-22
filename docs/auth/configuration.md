@@ -194,7 +194,10 @@ Sessions use a versioned signed payload with a random session identifier and a u
 revocation generation. Pre-upgrade session cookies and pending login challenges are
 rejected, so users must sign in again. Single-session logout revokes the signed session;
 `POST /auth/logout-all`, password reset, and confirmed two-factor changes revoke all
-sessions. Two-factor changes require a fresh login after success. Existing account IDs
+sessions. Password reset and two-factor changes also advance the account's
+`credentialRevision`; `logout-all` does not. Use it to end credentials your app issues, such
+as API keys: see [extending auth](./extending.md#long-lived-credentials).
+Two-factor changes require a fresh login after success. Existing account IDs
 remain stable after password reset. The compiler includes the new revocation and factor
 settings database declarations automatically.
 

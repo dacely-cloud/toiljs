@@ -384,7 +384,7 @@ export namespace AuthService {
             if (req.method != Method.POST || req.path != '/auth/delete' || generation != state.deletionGeneration) return null;
         } else if (state.revision != generation) return null;
         // Ordinary accounts avoid serialization; factors reuse the verified request snapshot.
-        req.__authEpochData = state.factorName.length == 0 && state.factorFence == 0 ? null : state.encode();
+        req.__authEpochData = state.factorName.length == 0 && state.factorFence == 0 && state.credentialRevision == 0 ? null : state.encode();
 
         req.__authExpires = exp;
         req.__authGeneration = generation;
@@ -392,8 +392,14 @@ export namespace AuthService {
         return userBytes;
     }
 
-    /** @internal Generation already verified on this request; never a process cache. */
-    export function __sessionGeneration(): u64 {
+    /**
+     * The session generation this request was verified with, or `u64.MAX_VALUE` without a
+     * session. Before creating a long-lived credential, read
+     * `SessionEpochs.read(crypto.toHex(userId.toBytes()))`: refuse when its `revision` differs
+     * (the session was revoked meanwhile), else store its `credentialRevision` with the
+     * credential and reject the credential once the account's current value differs.
+     */
+    export function sessionGeneration(): u64 {
         if (getSessionBytes() == null) return u64.MAX_VALUE;
         const req = Server.currentRequest;
         return req == null ? u64.MAX_VALUE : req.__authGeneration;

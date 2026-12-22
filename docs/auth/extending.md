@@ -237,3 +237,24 @@ Earlier successful database calls remain committed, so callbacks must be
 idempotent. This is appropriate for creating an initial profile or pending
 eligibility record; it does not supply extra age/profile answers absent from the
 registration protocol.
+
+## Long-lived credentials
+
+An API key your app issues should stop working when its owner resets the password or changes the second
+factor, but not when they sign out everywhere. Store the account's `credentialRevision` with it:
+
+```ts
+import { SessionEpochs } from 'toiljs/server/auth/SessionEpochs';
+
+// Creating a key, in an @auth route:
+const state = SessionEpochs.read(crypto.toHex(AuthService.userId()!.toBytes()));
+if (state.deleting || state.revision != AuthService.sessionGeneration()) return Response.empty(401);
+key.credentialRevision = state.credentialRevision;
+
+// Checking a key:
+const current = SessionEpochs.read(key.owner);
+if (current.deleting || current.credentialRevision != key.credentialRevision) return null;
+```
+
+The first check refuses a session that was revoked while the request ran. A reset that commits after the
+check still ends the key, because the key stored the older revision. Accounts start at 0.

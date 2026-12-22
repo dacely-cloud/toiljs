@@ -24,6 +24,9 @@ export class SessionEpoch {
     factorFence: u64 = 0;
     deleting: bool = false;
     deletionGeneration: u64 = 0;
+    // Append-only: advances with `revision` when the password or second factor changes, not on
+    // "sign out everywhere". Long-lived credentials store it and end when it moves on.
+    credentialRevision: u64 = 0;
 }
 @data
 export class FactorKey {

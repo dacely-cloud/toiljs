@@ -103,9 +103,14 @@ beforeAll(async () => {
         `
 import { Server, RestHandler, ToilHandler, Response, RouteContext } from 'toiljs/server/runtime';
 import { Authenticator } from 'toiljs/server/auth/Authenticator';
+import { SessionEpochs } from 'toiljs/server/auth/SessionEpochs';
 import { AuthStateDb, SessionUserKey, SessionEpoch } from 'toiljs/server/auth/AuthStateDb';
 @rest('vectors') class Vectors {
  @auth @post('/revoke-verified') revoke(ctx:RouteContext):Response { AuthService.__revokeVerifiedSessions(); return Response.text('ok'); }
+ @auth @get('/credential') credential(ctx:RouteContext):Response {
+  const state=SessionEpochs.read(crypto.toHex(AuthService.getUser()!.toilUserId));
+  return Response.text(state.credentialRevision.toString()+' '+(state.revision==AuthService.sessionGeneration()).toString());
+ }
  @auth @post('/legacy-head') legacy(ctx:RouteContext):Response {
   const epoch=new SessionEpoch(); epoch.revision=999;
   AuthStateDb.epochHeads.upsert(new SessionUserKey(crypto.toHex(AuthService.getUser()!.toilUserId)),epoch);
@@ -616,6 +621,56 @@ describe('Google and authenticator through the compiled controller', () => {
             expect((await dispatch('/auth/me', new Uint8Array(), 'GET')).status).toBe(401);
         }
         await expect(googleLogin()).rejects.toBeInstanceOf(TwoFactorRequiredError);
+    });
+
+    it('advances the credential revision with a factor change only, from records of the previous release', async () => {
+        const credential = async (): Promise<string> =>
+            Buffer.from((await dispatch('/vectors/credential', undefined, 'GET')).body).toString();
+        await googleLogin();
+        expect((await dispatch('/auth/logout-all')).status).toBe(200);
+        // The previous release stored both records without the trailing credentialRevision.
+        const store = (devDb as unknown as { store: Map<string, Buffer> }).store;
+        for (const [key, value] of [...store])
+            if (key.startsWith('AuthStateDb/epoch')) store.set(key, value.subarray(0, value.length - 8));
+        await googleLogin();
+        expect(await credential()).toBe('0 true');
+
+        const enrollment = await Auth.setupAuthenticator('Toil', 'account');
+        await Auth.confirmTwoFactorSetup(totp(enrollment.secret));
+        const signIn = async (step: number): Promise<void> => {
+            vi.mocked(Date.now).mockReturnValue(now + step * 30000);
+            const challenge: unknown = await googleLogin().catch((error: unknown) => error);
+            if (!(challenge instanceof TwoFactorRequiredError)) throw new Error('expected a second factor');
+            await Auth.verifyTwoFactor(challenge.twoFaId, totp(enrollment.secret));
+        };
+        await signIn(1);
+        expect(await credential()).toBe('1 true');
+        for (const [step, route] of [[2, '/auth/logout-all'], [3, '/vectors/revoke-verified']] as const) {
+            expect((await dispatch(route)).status).toBe(200);
+            await signIn(step);
+            expect(await credential()).toBe('1 true');
+        }
+    });
+
+    it('refuses a factor change from a session revoked while the change was running', async () => {
+        await googleLogin();
+        const enrollment = await Auth.setupAuthenticator('Toil', 'account');
+        const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+        let revoked = false;
+        const response = await module.dispatchAsync({
+            method: 'POST', path: '/auth/2fa/setup/verify', headers: [['host', host], ['cookie', cookie]],
+            body: new DataWriter().writeString(totp(enrollment.secret)).toBytes(),
+        }, {
+            beforeDatabaseOperation: async (point) => {
+                if (revoked || point.operation !== 'data.unique_claim' || point.collection !== 'AuthStateDb/epochRevisions') return;
+                revoked = true;
+                expect((await dispatch('/auth/logout-all')).status).toBe(200);
+            },
+        });
+        expect(revoked).toBe(true);
+        expect(response.status).toBe(401);
+        await googleLogin();
+        expect(await Auth.twoFactorStatus()).toBe(Auth.TwoFactorMethod.None);
     });
 
     it('revokes a competing newer generation when the verified generation becomes stale', async () => {

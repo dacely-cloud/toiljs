@@ -978,8 +978,13 @@ class Auth {
         acct.accountId = this.incarnation(acct);
         acct.publicKey = pk;
         acct.emailConfirmed = true;
+        // Before the change: no earlier session acts once the new password exists. Stopping
+        // here leaves the old password in place. After it: ends a sign-in made with the old
+        // password in between.
+        const userKey = crypto.toHex(stableId);
+        SessionEpochs.revokeId(userKey, h, true);
         if (!AuthDb.accounts.compareExchangeSnapshot(key, observed, acct)) return fail();
-        AuthService.revokeUserSessions(__toilEncodeAuthUser(stableId, rec.username));
+        SessionEpochs.revokeId(userKey, h, true);
         return Response.bytes(new DataWriter().writeU8(ST_OK).toBytes());
     }
 
@@ -1289,7 +1294,7 @@ class Auth {
         c.accountId = this.incarnation(acct);
         c.settingsRevision = settings.revision;
         c.sessionVersion = 3;
-        c.sessionEpoch = AuthService.__sessionGeneration();
+        c.sessionEpoch = AuthService.sessionGeneration();
         c.method = deliverMethod;
         let enrollmentSecret = '';
         if (deliverMethod == TWOFA_TOTP) {
@@ -1350,7 +1355,7 @@ class Auth {
         );
         if (srl != null) return srl;
 
-        if (ch.sessionVersion != 3 || AuthService.__sessionGeneration() != ch.sessionEpoch) return fail();
+        if (ch.sessionVersion != 3 || AuthService.sessionGeneration() != ch.sessionEpoch) return fail();
         if (nowSecs() >= ch.exp || ch.attempts >= TWOFA_MAX_ATTEMPTS) {
             AuthDb.twoFaSetup.compareDeleteSnapshot(key, observed);
             return fail();
