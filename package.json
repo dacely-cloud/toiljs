@@ -182,6 +182,9 @@
         "webdriverio": "^10.2.0"
     },
     "overrides": {
+        "@wdio/config": {
+            "glob": "^15.0.20"
+        },
         "css-what": "^8.1.0",
         "elliptic": "file:./stubs/elliptic",
         "parse5": "^8.1.1",
